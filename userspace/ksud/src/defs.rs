@@ -101,5 +101,50 @@ pub const FULL_VERSION: &str = const_format::formatcp!(
     crate::android::uapi::KERNEL_SU_UAPI_VERSION
 );
 
+/// Entries of a KSU_UMOUNT_GETLIST buffer: a NUL-terminated path, then its u32 flags (native endian)
+#[cfg(any(target_os = "android", test))]
+pub fn parse_umount_list(buffer: &[u8]) -> anyhow::Result<Vec<(String, u32)>> {
+    use anyhow::Context;
+    const FLAGS_SIZE: usize = std::mem::size_of::<u32>();
+
+    let mut list = Vec::new();
+    let mut cursor = 0;
+    let len = buffer.len();
+
+    while cursor < len {
+        let null_pos = buffer[cursor..]
+            .iter()
+            .position(|&b| b == 0)
+            .context("Malformed buffer: missing null terminator")?;
+
+        let end_str = cursor + null_pos;
+        // the kernel never stores an empty path: an empty one is the zeroed tail of a list that
+        // shrank between GETSIZE and GETLIST
+        if null_pos == 0 {
+            break;
+        }
+
+        let path = String::from_utf8_lossy(&buffer[cursor..end_str]).into_owned();
+
+        cursor = end_str + 1;
+
+        if cursor + 4 > len {
+            break;
+        }
+
+        let flags_bytes: [u8; FLAGS_SIZE] = buffer[cursor..cursor + FLAGS_SIZE]
+            .try_into()
+            .expect("Slice length matches");
+
+        let flags = u32::from_ne_bytes(flags_bytes);
+
+        cursor += FLAGS_SIZE;
+
+        list.push((path, flags));
+    }
+
+    Ok(list)
+}
+
 #[cfg(target_os = "android")]
 pub use android::*;

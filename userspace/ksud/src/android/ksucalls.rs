@@ -512,7 +512,6 @@ pub fn dynamic_manager_clear() -> anyhow::Result<()> {
 
 /// List all mount points in umount list
 pub fn umount_list_list() -> anyhow::Result<Vec<MountInfo>> {
-    const FLAGS_SIZE: usize = std::mem::size_of::<u32>();
     // flags of GETLIST = buffer capacity: a kernel that knows it answers ENOSPC instead of
     // writing past the buffer when the list grew after GETSIZE (then size it again); an older
     // kernel ignores it
@@ -543,42 +542,8 @@ pub fn umount_list_list() -> anyhow::Result<Vec<MountInfo>> {
         }
     };
 
-    let mut list = Vec::new();
-    let mut cursor = 0;
-    let len = buffer.len();
-
-    while cursor < len {
-        use anyhow::Context;
-        let null_pos = buffer[cursor..]
-            .iter()
-            .position(|&b| b == 0)
-            .context("Malformed buffer: missing null terminator")?;
-
-        let end_str = cursor + null_pos;
-        // the kernel never stores an empty path: an empty one is the zeroed tail of a list that
-        // shrank between GETSIZE and GETLIST
-        if null_pos == 0 {
-            break;
-        }
-
-        let path = String::from_utf8_lossy(&buffer[cursor..end_str]).into_owned();
-
-        cursor = end_str + 1;
-
-        if cursor + 4 > len {
-            break;
-        }
-
-        let flags_bytes: [u8; FLAGS_SIZE] = buffer[cursor..cursor + FLAGS_SIZE]
-            .try_into()
-            .expect("Slice length matches");
-
-        let flags = u32::from_ne_bytes(flags_bytes);
-
-        cursor += FLAGS_SIZE;
-
-        list.push(MountInfo { path, flags });
-    }
-
-    Ok(list)
+    Ok(crate::defs::parse_umount_list(&buffer)?
+        .into_iter()
+        .map(|(path, flags)| MountInfo { path, flags })
+        .collect())
 }
