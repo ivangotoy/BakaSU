@@ -324,6 +324,11 @@ bool get_managers_list(struct ksu_get_managers_cmd **out_cmd) {
         free(cmd);
         return false;
     }
+    // the kernel fills min(count, total_count) entries but leaves count as passed in: a manager
+    // removed since the probe would otherwise be read from uninitialised memory
+    if (cmd->total_count < cmd->count) {
+        cmd->count = cmd->total_count;
+    }
 
     *out_cmd = cmd;
     return true;
