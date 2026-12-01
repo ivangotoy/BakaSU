@@ -161,6 +161,28 @@ void ksu_unregister_all_manager(void)
     spin_unlock(&ksu_manager_list_write_lock);
 }
 
+// after a rescan: keep the last manager if it is registered again, else the first registered one
+// (or none), so GET_MANAGER_APPID never reports an appid that is no manager any more
+void ksu_revalidate_last_manager(void)
+{
+    struct ksu_manager_node *pos;
+    u16 first = (u16)KSU_INVALID_APPID;
+    bool found = false;
+
+    spin_lock(&ksu_manager_list_write_lock);
+    list_for_each_entry (pos, &ksu_manager_appid_list, list) {
+        if (first == (u16)KSU_INVALID_APPID)
+            first = pos->appid;
+        if (pos->appid == ksu_last_manager_appid) {
+            found = true;
+            break;
+        }
+    }
+    if (!found)
+        ksu_last_manager_appid = first;
+    spin_unlock(&ksu_manager_list_write_lock);
+}
+
 bool ksu_has_manager(void)
 {
     bool empty;

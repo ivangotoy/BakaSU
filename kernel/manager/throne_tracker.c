@@ -352,6 +352,7 @@ void do_track_throne(void *data)
     pr_info("Searching for manager(s)...\n");
     search_manager("/data/app", 2, &uid_list);
     pr_info("Manager search finished\n");
+    ksu_revalidate_last_manager();
 
 prune:
     // then prune the allowlist
