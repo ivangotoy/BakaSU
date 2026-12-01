@@ -25,7 +25,7 @@ jobs:
           SIGN_KEY_PASSWORD: ${{ secrets.SIGN_KEY_PASSWORD }}
           GIT_HTTP_LOW_SPEED_LIMIT: 1024
           GIT_HTTP_LOW_SPEED_TIME: 60
-        # private repo: the job token clones (header by environment, never argv); main may have
+        # the job token clones (header by environment, never argv); main may have
         # moved since the dispatch: build the dispatched commit with its own script
         run: |
           set -eu
