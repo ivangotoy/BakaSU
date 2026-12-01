@@ -309,7 +309,8 @@ static void fillArrayWithList(JNIEnv *env, jobject list, int *data, int count) {
 }
 
 NativeBridge(getAppProfile, jobject, jstring pkg, jint uid) {
-	if (GetEnvironment()->GetStringLength(env, pkg) > KSU_MAX_PACKAGE_NAME) {
+	// strcpy below copies modified UTF-8 plus a NUL into char[KSU_MAX_PACKAGE_NAME]
+	if (GetEnvironment()->GetStringUTFLength(env, pkg) >= KSU_MAX_PACKAGE_NAME) {
 		return NULL;
 	}
 
@@ -428,7 +429,7 @@ NativeBridge(setAppProfile, jboolean, jobject profile) {
 	if (!key) {
 		return false;
 	}
-	if (GetEnvironment()->GetStringLength(env, (jstring) key) > KSU_MAX_PACKAGE_NAME) {
+	if (GetEnvironment()->GetStringUTFLength(env, (jstring) key) >= KSU_MAX_PACKAGE_NAME) {
 		return false;
 	}
 
@@ -458,6 +459,9 @@ NativeBridge(setAppProfile, jboolean, jobject profile) {
 		p.rp_config.use_default = GetEnvironment()->GetBooleanField(env, profile, rootUseDefaultField);
 		jobject templateName = GetEnvironment()->GetObjectField(env, profile, rootTemplateField);
 		if (templateName) {
+			if ((size_t) GetEnvironment()->GetStringUTFLength(env, (jstring) templateName) >= sizeof(p.rp_config.template_name)) {
+				return false;
+			}
 			const char* ctemplateName = GetEnvironment()->GetStringUTFChars(env, (jstring) templateName, nullptr);
 			strcpy(p.rp_config.template_name, ctemplateName);
 			GetEnvironment()->ReleaseStringUTFChars(env, (jstring) templateName, ctemplateName);
@@ -476,6 +480,9 @@ NativeBridge(setAppProfile, jboolean, jobject profile) {
 
 		p.rp_config.profile.capabilities.effective = capListToBits(env, capabilities);
 
+		if ((size_t) GetEnvironment()->GetStringUTFLength(env, (jstring) domain) >= sizeof(p.rp_config.profile.selinux_domain)) {
+			return false;
+		}
 		const char* cdomain = GetEnvironment()->GetStringUTFChars(env, (jstring) domain, nullptr);
 		strcpy(p.rp_config.profile.selinux_domain, cdomain);
 		GetEnvironment()->ReleaseStringUTFChars(env, (jstring) domain, cdomain);
