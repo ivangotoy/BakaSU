@@ -40,7 +40,6 @@ import org.bakasu.bakasu.data.download.DownloadService
  */
 class WebUIDownloadInterface(private val state: WebUIState) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val idCounter = AtomicInteger(0)
 
     // blob sessions of this WebUI: closing it must not cancel another WebUI's downloads
     private val blobSessions = ConcurrentHashMap.newKeySet<String>()
@@ -49,6 +48,9 @@ class WebUIDownloadInterface(private val state: WebUIState) {
     companion object {
         // Use a different notification ID range to avoid collision with DownloadService
         private const val WEBUI_NOTIFICATION_ID_BASE = 200000
+
+        // one sequence per process: notification ids are app-wide, every WebUI instance shares them
+        private val idCounter = AtomicInteger(0)
         private const val TAG = "WebUIDownload"
     }
 
