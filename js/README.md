@@ -314,7 +314,7 @@ if (!id) {
 
 - `open(path: string): string` — Open file for reading, returns stream ID
 - `read(id: string): string` — Read chunk (up to 8KB), returns base64 string (empty on EOF)
-- `read(id: string, maxBytes: number): string` — Read up to maxBytes, returns base64 string
+- `read(id: string, maxBytes: number): string` — Read up to maxBytes (at most 64 KiB per call; call again until it returns an empty string), returns base64 string
 - `available(id: string): number` — Estimated bytes available
 - `close(id: string): boolean` — Close stream
 
@@ -375,7 +375,7 @@ if (!id) {
 
 - `open(path: string, mode: string): string` — Open file with mode (`"r"`, `"rw"`, etc.), returns file ID
 - `read(id: string): number` — Read single byte (0-255, or -1 on EOF)
-- `readBytes(id: string, len: number): string` — Read bytes, returns base64 string
+- `readBytes(id: string, len: number): string` — Read up to len bytes (at most 64 KiB per call; call again until it returns an empty string), returns base64 string
 - `readBoolean(id: string): boolean` — Read boolean
 - `readByte(id: string): number` — Read signed byte
 - `readInt(id: string): number` — Read 32-bit integer

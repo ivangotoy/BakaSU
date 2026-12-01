@@ -125,6 +125,7 @@ interface FileInstance {
 interface FileInputStreamInstance {
     open(path: string): string;
     read(id: string): string;
+    /** At most 64 KiB per call: call again until it returns an empty string. */
     read(id: string, maxBytes: number): string;
     available(id: string): number;
     close(id: string): boolean;
@@ -141,6 +142,7 @@ interface FileOutputStreamInstance {
 interface RandomAccessFileInstance {
     open(path: string, mode: string): string;
     read(id: string): number;
+    /** At most 64 KiB per call: call again until it returns an empty string. */
     readBytes(id: string, len: number): string;
     readBoolean(id: string): boolean;
     readByte(id: string): number;
