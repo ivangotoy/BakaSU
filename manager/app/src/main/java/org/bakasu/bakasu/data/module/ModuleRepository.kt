@@ -23,6 +23,21 @@ import org.bakasu.bakasu.domain.model.ModuleUpdateMetadata
 import org.json.JSONArray
 import org.json.JSONObject
 
+/**
+ * Put the update check results of [checked] into [current], the list as it is now: a module
+ * enabled or disabled while the checks ran keeps that state instead of the one parsed before.
+ */
+internal fun withUpdateResults(
+    current: List<InstalledModule>,
+    checked: List<InstalledModule>,
+    results: List<Result<ModuleUpdateMetadata?>>,
+): List<InstalledModule> {
+    val updates = checked.zip(results).associate { (module, result) -> module.dirId to result.getOrNull() }
+    return current.map { module ->
+        if (module.dirId in updates) module.copy(moduleUpdate = updates[module.dirId]) else module
+    }
+}
+
 class ModuleRepository(
     private val networkStatusRepository: NetworkStatusRepository,
     private val networkRequestRepository: NetworkRequestRepository,
@@ -90,11 +105,7 @@ class ModuleRepository(
                     }.awaitAll()
                 }
                 mutableInstalledModules.update { current ->
-                    current.copy(
-                        modules = modules.zip(updateResults) { module, result ->
-                            module.copy(moduleUpdate = result.getOrNull())
-                        },
-                    )
+                    current.copy(modules = withUpdateResults(current.modules, modules, updateResults))
                 }
                 updateResults.any { it.exceptionOrNull() is LocalNetworkPermissionRequiredException }
             }.onFailure {
