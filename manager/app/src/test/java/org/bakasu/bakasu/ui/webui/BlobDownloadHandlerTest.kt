@@ -1,0 +1,75 @@
+package org.bakasu.bakasu.ui.webui
+
+import android.net.Uri
+import android.util.Base64
+import android.webkit.WebResourceRequest
+import java.io.File
+import java.nio.file.Files
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BlobDownloadHandlerTest {
+    private val cacheDir: File = Files.createTempDirectory("blob-test").toFile()
+
+    @After
+    fun tearDown() {
+        cacheDir.deleteRecursively()
+    }
+
+    private fun request(url: String) = object : WebResourceRequest {
+        override fun getUrl(): Uri = Uri.parse(url)
+
+        override fun isForMainFrame() = false
+
+        override fun isRedirect() = false
+
+        override fun hasGesture() = false
+
+        override fun getMethod() = "GET"
+
+        override fun getRequestHeaders(): Map<String, String> = emptyMap()
+    }
+
+    // A3: the page gets the session URL back and passes it to writeChunk / completeDownload
+    @Test
+    fun chunksAreAcceptedUnderTheReturnedUrl() {
+        val url = BlobDownloadHandler.registerBlobDownload("a.bin", "application/octet-stream", cacheDir)
+        val first = byteArrayOf(1, 2, 3)
+        val second = byteArrayOf(4, 5)
+
+        assertTrue(BlobDownloadHandler.writeChunk(url, Base64.encodeToString(first, Base64.NO_WRAP)))
+        assertTrue(BlobDownloadHandler.writeChunk(url, Base64.encodeToString(second, Base64.NO_WRAP)))
+        val done = BlobDownloadHandler.completeDownload(url)
+
+        assertNotNull(done)
+        assertEquals("a.bin", done!!.fileName)
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5), done.file.readBytes())
+        BlobDownloadHandler.cancelDownload(url)
+        assertFalse(done.file.exists())
+    }
+
+    // A3: cancelling by URL removes the spool file
+    @Test
+    fun cancelByUrlDeletesTheSpoolFile() {
+        val url = BlobDownloadHandler.registerBlobDownload("b.bin", null, cacheDir)
+        assertTrue(BlobDownloadHandler.writeChunk(url, Base64.encodeToString(byteArrayOf(9), Base64.NO_WRAP)))
+
+        BlobDownloadHandler.cancelDownload(url)
+
+        assertEquals(0, cacheDir.listFiles()!!.size)
+        assertFalse(BlobDownloadHandler.writeChunk(url, Base64.encodeToString(byteArrayOf(9), Base64.NO_WRAP)))
+    }
+
+    // A7: a blob URL without a path is answered with an error response, not an exception
+    @Test
+    fun blobUrlWithoutPathIsRefusedWithoutThrowing() {
+        val response = BlobDownloadHandler.shouldInterceptRequest(request("https://blob-download.kernelsu.internal"))
+
+        assertNotNull(response)
+    }
+}
