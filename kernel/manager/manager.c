@@ -220,6 +220,8 @@ int ksu_handle_get_managers_cmd(struct ksu_get_managers_cmd __user *arg, struct 
     cmd->total_count = count;
 
     copy_count = min_t(int, count, max_allowed);
+    // count is input and output (uapi/supercall.h): report how many entries follow
+    cmd->count = copy_count;
 
     if (copy_count && copy_to_user((char __user *)arg + sizeof(*cmd), entries, copy_count * sizeof(*entries))) {
         kfree(entries);
