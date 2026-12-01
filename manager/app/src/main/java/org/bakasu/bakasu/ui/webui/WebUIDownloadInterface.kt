@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 import org.bakasu.bakasu.BuildConfig
 import org.bakasu.bakasu.R
 import org.bakasu.bakasu.data.download.DownloadService
+import org.bakasu.bakasu.ui.screen.main.urlForLog
 
 /**
  * Bridge exposed to the WebUI as `ksu_download`.
@@ -63,7 +64,7 @@ class WebUIDownloadInterface(private val state: WebUIState) {
         runCatching {
             currentWebView.context.startActivity(Intent(Intent.ACTION_VIEW, uri))
         }.onFailure { throwable ->
-            Log.e(TAG, "Failed to open $url", throwable)
+            Log.e(TAG, "Failed to open ${urlForLog(url)}", throwable)
         }
     }
 
