@@ -1307,6 +1307,16 @@ mod tests {
     }
 
     #[test]
+    fn output_image_whose_write_fails_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kernelsu_patched.img");
+        // /dev/full opens and fails every write (ENOSPC); the link in the temp dir is what goes
+        std::os::unix::fs::symlink("/dev/full", &path).unwrap();
+        assert!(super::write_output_image(&path, b"new image").is_err());
+        assert!(std::fs::symlink_metadata(&path).is_err());
+    }
+
+    #[test]
     fn earlier_default_block_list_follows_the_current_default() {
         for old in EARLIER_DEFAULT_BLOCK_MODULES {
             assert_eq!(
