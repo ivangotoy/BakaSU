@@ -33,7 +33,7 @@ class KsuCliRepositoryTest {
         cacheDir.deleteRecursively()
     }
 
-    // B6: a boot image that cannot be opened fails the install instead of passing an empty image to ksud
+    // a boot image that cannot be opened fails the install instead of passing an empty image to ksud
     @Test(timeout = 30_000)
     fun unreadableBootImageFailsBeforeKsud() {
         val repository = KsuCliRepository(context)

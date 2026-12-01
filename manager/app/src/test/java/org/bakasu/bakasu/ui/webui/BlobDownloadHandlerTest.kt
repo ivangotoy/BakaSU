@@ -35,7 +35,7 @@ class BlobDownloadHandlerTest {
         override fun getRequestHeaders(): Map<String, String> = emptyMap()
     }
 
-    // A3: the page gets the session URL back and passes it to writeChunk / completeDownload
+    // the page gets the session URL back and passes it to writeChunk / completeDownload
     @Test
     fun chunksAreAcceptedUnderTheReturnedUrl() {
         val url = BlobDownloadHandler.registerBlobDownload("a.bin", "application/octet-stream", cacheDir)
@@ -53,7 +53,7 @@ class BlobDownloadHandlerTest {
         assertFalse(done.file.exists())
     }
 
-    // A3: cancelling by URL removes the spool file
+    // cancelling by URL removes the spool file
     @Test
     fun cancelByUrlDeletesTheSpoolFile() {
         val url = BlobDownloadHandler.registerBlobDownload("b.bin", null, cacheDir)
@@ -65,7 +65,7 @@ class BlobDownloadHandlerTest {
         assertFalse(BlobDownloadHandler.writeChunk(url, Base64.encodeToString(byteArrayOf(9), Base64.NO_WRAP)))
     }
 
-    // M1-8: the stale sweep keeps a session that is still being written, however old it is
+    // the stale sweep keeps a session that is still being written, however old it is
     @Test
     fun staleSweepKeepsADownloadThatIsStillWritten() {
         val url = BlobDownloadHandler.registerBlobDownload("long.bin", null, cacheDir)
@@ -85,7 +85,7 @@ class BlobDownloadHandlerTest {
         BlobDownloadHandler.cancelDownload(url)
     }
 
-    // A7: a blob URL without a path is answered with an error response, not an exception
+    // a blob URL without a path is answered with an error response, not an exception
     @Test
     fun blobUrlWithoutPathIsRefusedWithoutThrowing() {
         val response = BlobDownloadHandler.shouldInterceptRequest(request("https://blob-download.kernelsu.internal"))

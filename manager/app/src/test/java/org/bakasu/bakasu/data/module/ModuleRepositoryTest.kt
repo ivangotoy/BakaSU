@@ -26,7 +26,7 @@ class ModuleRepositoryTest {
         moduleUpdate = null,
     )
 
-    // M2-2: an update check that finishes after the user disabled a module keeps the module disabled
+    // an update check that finishes after the user disabled a module keeps the module disabled
     @Test
     fun updateResultsKeepAStateChangedDuringTheCheck() {
         val checked = listOf(module("a", enabled = true), module("b", enabled = true))

@@ -29,7 +29,7 @@ class WebUIDownloadInterfaceTest {
         .apply { isAccessible = true }
         .get(download) as MutableSet<String>
 
-    // A5: closing one WebUI cancels only the chunked downloads that WebUI started
+    // closing one WebUI cancels only the chunked downloads that WebUI started
     @Test
     fun destroyCancelsOnlyItsOwnBlobSessions() {
         val first = WebUIDownloadInterface(WebUIState())
@@ -44,7 +44,7 @@ class WebUIDownloadInterfaceTest {
         first.destroy()
     }
 
-    // A4: a save that fails while writing leaves no partial file in Downloads (Android 8-9 path)
+    // a save that fails while writing leaves no partial file in Downloads (Android 8-9 path)
     @Test
     fun failedWriteRemovesThePartialFile() {
         System.setProperty("test.external.storage", storage.path)

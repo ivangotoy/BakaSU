@@ -20,7 +20,7 @@ class WebUIFileInterfaceTest {
         dir.deleteRecursively()
     }
 
-    // A11: index.js and index.d.ts call File.toString() through the bridge
+    // index.js and index.d.ts call File.toString() through the bridge
     @Test
     fun fileToStringIsExposedToThePage() {
         val method = FileInterface::class.java.getMethod("toString")
@@ -28,7 +28,7 @@ class WebUIFileInterfaceTest {
         assertTrue(method.isAnnotationPresent(JavascriptInterface::class.java))
     }
 
-    // A8: the page-given length is capped to one chunk instead of allocating it
+    // the page-given length is capped to one chunk instead of allocating it
     @Test
     fun randomAccessReadBytesCapsThePageLength() {
         val content = ByteArray(100) { it.toByte() }
@@ -42,7 +42,7 @@ class WebUIFileInterfaceTest {
         raf.closeAll()
     }
 
-    // A5: each WebUI has its own KsuIO; destroying one leaves the other's streams open
+    // each WebUI has its own KsuIO; destroying one leaves the other's streams open
     @Test
     fun destroyingOneKsuIoKeepsTheOthersStreams() {
         val first = KsuIO()
