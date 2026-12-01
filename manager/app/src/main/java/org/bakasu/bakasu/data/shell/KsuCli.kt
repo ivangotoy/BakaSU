@@ -685,7 +685,7 @@ class KsuCliRepository(context: Context) {
             }
 
             val prop = Properties()
-            prop.load(metaModuleProp.newInputStream())
+            metaModuleProp.newInputStream().use { prop.load(it) }
 
             val name = prop.getProperty("name")
             Log.i(TAG, "Meta module implement: $name")
@@ -709,7 +709,7 @@ class KsuCliRepository(context: Context) {
             if (!propFile.isFile) continue
 
             val prop = Properties()
-            prop.load(propFile.newInputStream())
+            propFile.newInputStream().use { prop.load(it) }
 
             val name = prop.getProperty("name")
             Log.i(TAG, "Zygisk implement: $name")
