@@ -170,6 +170,8 @@ android {
         sourceCompatibility = androidSourceCompatibility
         targetCompatibility = androidTargetCompatibility
     }
+
+    testOptions.unitTests.isReturnDefaultValues = true
 }
 
 baselineProfile {
@@ -263,4 +265,6 @@ dependencies {
     implementation(libs.lsposed.cxx)
 
     implementation(libs.accompanist.drawablepainter)
+
+    testImplementation(libs.junit)
 }
