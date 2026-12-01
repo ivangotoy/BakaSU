@@ -33,6 +33,21 @@ import org.bakasu.bakasu.ui.viewmodel.SuperUserUiAction
 import org.bakasu.bakasu.ui.viewmodel.SuperUserViewModel
 
 private const val WEB_DOMAIN = "mui.kernelsu.org"
+
+/**
+ * A URL of the module WebUI origin: https://mui.kernelsu.org/..., or a blob: URL the page created
+ * there (blob:https://mui.kernelsu.org/<id>), which is a document of the same origin.
+ */
+internal fun isWebUiOrigin(url: String): Boolean {
+    val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
+    val origin = if (uri.scheme.equals("blob", ignoreCase = true)) {
+        runCatching { java.net.URI(uri.rawSchemeSpecificPart) }.getOrNull() ?: return false
+    } else {
+        uri
+    }
+    return origin.scheme.equals("https", ignoreCase = true) && origin.host.equals(WEB_DOMAIN, ignoreCase = true)
+}
+
 private const val KSU_SCHEME = "ksu"
 private const val ICON_HOST = "icon"
 private const val INTERNAL_BLOB_DOWNLOAD_HOST = "blob-download.kernelsu.internal"
@@ -180,7 +195,7 @@ internal suspend fun prepareWebView(
                     val url = request.url
                     val onWebUi = url.scheme.equals("https", ignoreCase = true) &&
                         url.host.equals(WEB_DOMAIN, ignoreCase = true)
-                    if (!request.isForMainFrame || onWebUi) return false
+                    if (!request.isForMainFrame || onWebUi || isWebUiOrigin(url.toString())) return false
                     // only web pages go to the browser; file:, content:, intent: and others are blocked
                     val web = url.scheme.equals("http", ignoreCase = true) ||
                         url.scheme.equals("https", ignoreCase = true)
