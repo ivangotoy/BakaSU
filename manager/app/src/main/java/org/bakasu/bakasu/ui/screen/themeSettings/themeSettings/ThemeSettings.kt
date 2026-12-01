@@ -222,9 +222,10 @@ fun ThemeSettingsScreen(
     val launchExternalCrop = { sourceUri: Uri ->
         val uri = createBackgroundCropOutputUri(context, "background_crop_external")
         // a provider that fails here falls back to the in-app crop below instead of crashing
+        // a provider that gives no stream is a failure too, not an empty copy
         val copied = runCatching {
-            context.contentResolver.openInputStream(sourceUri)?.use { inputStream ->
-                context.contentResolver.openOutputStream(uri)?.use { outputStream ->
+            (context.contentResolver.openInputStream(sourceUri) ?: error("no input stream")).use { inputStream ->
+                (context.contentResolver.openOutputStream(uri) ?: error("no output stream")).use { outputStream ->
                     inputStream.copyTo(outputStream)
                 }
             }
