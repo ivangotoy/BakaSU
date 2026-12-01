@@ -114,6 +114,22 @@ fn ensure_config_dir(module_id: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
+/// Serialize load-modify-save of one module's configs: two concurrent `set` calls would
+/// otherwise both start from the same map and one change would be lost
+fn lock_config(module_id: &str) -> Result<File> {
+    module::validate_module_id(module_id)?;
+    let lock_path = ensure_config_dir(module_id)?.join(".lock");
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .with_context(|| format!("Failed to open config lock: {}", lock_path.display()))?;
+    lock.lock()
+        .with_context(|| format!("Failed to lock config: {}", lock_path.display()))?;
+    Ok(lock)
+}
+
 /// Load config from binary file
 pub fn load_config(module_id: &str, config_type: ConfigType) -> Result<HashMap<String, String>> {
     module::validate_module_id(module_id)?;
@@ -226,14 +242,18 @@ pub fn save_config(
             .with_context(|| format!("Invalid config value for key '{key}'"))?;
     }
 
-    ensure_config_dir(module_id)?;
+    let config_dir = ensure_config_dir(module_id)?;
 
     let config_path = get_config_path(module_id, config_type);
-    let temp_path = config_path.with_extension("tmp");
 
-    // Write to temporary file first
-    let mut file = File::create(&temp_path)
-        .with_context(|| format!("Failed to create temp config file: {}", temp_path.display()))?;
+    // Write to a temporary file of its own (removed if anything below fails), then rename it
+    let mut temp = tempfile::NamedTempFile::new_in(&config_dir).with_context(|| {
+        format!(
+            "Failed to create temp config file in {}",
+            config_dir.display()
+        )
+    })?;
+    let file = temp.as_file_mut();
 
     // Write magic
     file.write_all(&MODULE_CONFIG_MAGIC.to_le_bytes())
@@ -275,13 +295,8 @@ pub fn save_config(
         .with_context(|| "Failed to sync config file")?;
 
     // Atomic rename
-    fs::rename(&temp_path, &config_path).with_context(|| {
-        format!(
-            "Failed to rename config file: {} -> {}",
-            temp_path.display(),
-            config_path.display()
-        )
-    })?;
+    temp.persist(&config_path)
+        .with_context(|| format!("Failed to rename config file to {}", config_path.display()))?;
 
     debug!(
         "Saved {} entries to {}",
@@ -313,6 +328,7 @@ pub fn set_config_value(
     validate_config_key(key)?;
     validate_config_value(value)?;
 
+    let _lock = lock_config(module_id)?;
     let mut config = load_config(module_id, config_type)?;
     config.insert(key.to_string(), value.to_string());
 
@@ -323,6 +339,7 @@ pub fn set_config_value(
 
 /// Delete a single config value
 pub fn delete_config_value(module_id: &str, key: &str, config_type: ConfigType) -> Result<()> {
+    let _lock = lock_config(module_id)?;
     let mut config = load_config(module_id, config_type)?;
 
     if config.remove(key).is_none() {
