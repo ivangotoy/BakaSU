@@ -123,6 +123,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kyant.capsule.ContinuousRoundedRectangle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.bakasu.bakasu.R
@@ -636,7 +637,9 @@ private fun ModuleList(
     // the collector below outlives this composition: read the current list, not the first one
     val currentModules by rememberUpdatedState(uiState.moduleList)
     LaunchedEffect(viewModel) {
-        viewModel.events.collectLatest { event ->
+        // RefreshCompleted shows nothing: it must not cancel a snackbar still waiting for its action
+        // (the uninstall handler starts the refresh that emits it)
+        viewModel.events.filter { it != ModuleUiEvent.RefreshCompleted }.collectLatest { event ->
             when (event) {
                 is ModuleUiEvent.EnabledChanged -> {
                     val moduleName = currentModules
