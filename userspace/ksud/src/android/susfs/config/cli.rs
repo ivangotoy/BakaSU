@@ -184,7 +184,8 @@ pub fn run(command: ConfigCommand) -> Result<()> {
             // without recreating it.
             crate::assets::reconcile_susfs_link()
         }
-        ConfigCommand::ListAll | ConfigCommand::Backup => print_json(&Config::read_or_default()),
+        // a config that does not parse is an error here too: a backup of defaults would empty it on restore
+        ConfigCommand::ListAll | ConfigCommand::Backup => print_json(&read_existing()?),
         ConfigCommand::Restore { path } => {
             let config = match path {
                 Some(path) => Config::read_from(path)?,
@@ -242,13 +243,18 @@ pub fn run(command: ConfigCommand) -> Result<()> {
     }
 }
 
+/// The saved config, defaults when there is none; an existing config that does not parse is an error
+fn read_existing() -> Result<Config> {
+    if std::fs::exists(crate::defs::SUSFS_CONFIG)? {
+        Config::read().context("SUSFS config unreadable; `ksud susfs config restore` resets it")
+    } else {
+        Ok(Config::default())
+    }
+}
+
 fn update_config(action: impl FnOnce(&mut Config) -> Result<()>) -> Result<()> {
     // an existing config that does not parse is not replaced by defaults plus this change
-    let mut config = if std::fs::exists(crate::defs::SUSFS_CONFIG)? {
-        Config::read().context("SUSFS config unreadable; `ksud susfs config restore` resets it")?
-    } else {
-        Config::default()
-    };
+    let mut config = read_existing()?;
     action(&mut config)?;
     config.save()
 }
