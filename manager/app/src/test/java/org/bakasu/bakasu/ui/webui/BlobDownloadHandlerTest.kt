@@ -65,6 +65,26 @@ class BlobDownloadHandlerTest {
         assertFalse(BlobDownloadHandler.writeChunk(url, Base64.encodeToString(byteArrayOf(9), Base64.NO_WRAP)))
     }
 
+    // M1-8: the stale sweep keeps a session that is still being written, however old it is
+    @Test
+    fun staleSweepKeepsADownloadThatIsStillWritten() {
+        val url = BlobDownloadHandler.registerBlobDownload("long.bin", null, cacheDir)
+        val pending = BlobDownloadHandler::class.java.getDeclaredField("pendingDownloads")
+            .apply { isAccessible = true }
+            .get(BlobDownloadHandler) as Map<*, *>
+        val session = pending[url.substringAfterLast('/')]!!
+        session.javaClass.getDeclaredField("createdAt").apply { isAccessible = true }
+            .setLong(session, System.currentTimeMillis() - 10 * 60 * 1000L)
+        assertTrue(BlobDownloadHandler.writeChunk(url, Base64.encodeToString(byteArrayOf(1), Base64.NO_WRAP)))
+
+        BlobDownloadHandler::class.java.getDeclaredMethod("cleanupStaleDownloads")
+            .apply { isAccessible = true }
+            .invoke(BlobDownloadHandler)
+
+        assertTrue(BlobDownloadHandler.writeChunk(url, Base64.encodeToString(byteArrayOf(2), Base64.NO_WRAP)))
+        BlobDownloadHandler.cancelDownload(url)
+    }
+
     // A7: a blob URL without a path is answered with an error response, not an exception
     @Test
     fun blobUrlWithoutPathIsRefusedWithoutThrowing() {

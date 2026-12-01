@@ -34,6 +34,8 @@ object BlobDownloadHandler {
         val outputStream: OutputStream,
         val createdAt: Long = System.currentTimeMillis(),
         @Volatile var completed: Boolean = false,
+        // the stale sweep goes by activity: a large download is written for minutes
+        @Volatile var lastWrite: Long = createdAt,
     )
 
     /** Register a new blob download session and return its internal URL. */
@@ -70,6 +72,7 @@ object BlobDownloadHandler {
             synchronized(download) {
                 if (download.completed) return false
                 download.outputStream.write(Base64.decode(base64Chunk, Base64.DEFAULT))
+                download.lastWrite = System.currentTimeMillis()
             }
             true
         } catch (e: Exception) {
@@ -147,7 +150,7 @@ object BlobDownloadHandler {
     private fun cleanupStaleDownloads() {
         val now = System.currentTimeMillis()
         val staleIds = pendingDownloads.entries
-            .filter { now - it.value.createdAt > TimeUnit.MINUTES.toMillis(5) }
+            .filter { now - it.value.lastWrite > TimeUnit.MINUTES.toMillis(5) }
             .map { it.key }
         staleIds.forEach { downloadId ->
             Log.w("BlobDownloadHandler", "Cleaning up stale download: $downloadId")
