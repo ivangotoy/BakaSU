@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PersistableBundle
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -1185,7 +1186,14 @@ private fun ModuleList(
                                 }
                                 val url = shortcut.buildShortcutUri(currentModuleId, type, settings.intentToken).toString()
                                 val clipboard = context.getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(ClipData.newPlainText("KernelSU deep link", url))
+                                // the link carries the intent token: keep it out of clipboard previews and history
+                                val clip = ClipData.newPlainText("KernelSU deep link", url).apply {
+                                    description.extras = PersistableBundle().apply {
+                                        // ClipDescription.EXTRA_IS_SENSITIVE (API 33); older releases ignore it
+                                        putBoolean("android.content.extra.IS_SENSITIVE", true)
+                                    }
+                                }
+                                clipboard.setPrimaryClip(clip)
                                 Toast.makeText(context, moduleShortcutSchemeCopied, Toast.LENGTH_SHORT).show()
                             },
                         )
