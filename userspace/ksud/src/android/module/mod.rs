@@ -840,11 +840,14 @@ fn install_module_to_system(zip: &str) -> Result<String> {
     ensure_clean_dir(&updated_dir)?;
     info!("target dir: {}", updated_dir.display());
 
+    // installer.sh changes the live module dir before the install is known to succeed
+    let live = LiveModuleState::capture(module_id);
+
     // Extract zip to target directory
     println!("- Extracting module files");
     archive
         .extract(&updated_dir)
-        .inspect_err(|_| discard_staged_install(&updated_dir, module_id))?;
+        .inspect_err(|_| discard_staged_install(&updated_dir, module_id, &live))?;
     // Only installer.sh may request a hot install, not a file shipped in the zip
     std::fs::remove_file(updated_dir.join(defs::HOT_INSTALL_MARKER)).ok();
 
@@ -852,15 +855,15 @@ fn install_module_to_system(zip: &str) -> Result<String> {
     let module_system_dir = updated_dir.join("system");
     if module_system_dir.exists() {
         set_permissions(&module_system_dir, Permissions::from_mode(0o755))
-            .inspect_err(|_| discard_staged_install(&updated_dir, module_id))?;
+            .inspect_err(|_| discard_staged_install(&updated_dir, module_id, &live))?;
         restore_syscon(&module_system_dir)
-            .inspect_err(|_| discard_staged_install(&updated_dir, module_id))?;
+            .inspect_err(|_| discard_staged_install(&updated_dir, module_id, &live))?;
     }
 
     // Execute install script
     println!("- Running module installer");
     exec_install_script(zip, is_metamodule, module_id)
-        .inspect_err(|_| discard_staged_install(&updated_dir, module_id))?;
+        .inspect_err(|_| discard_staged_install(&updated_dir, module_id, &live))?;
 
     if let Some(request) = hot_install::take_request(&updated_dir)
         && hot_install::apply(module_id, is_metamodule, &request)
@@ -889,7 +892,7 @@ fn install_module_to_system(zip: &str) -> Result<String> {
         }
         Ok(())
     };
-    finish().inspect_err(|_| discard_staged_install(&updated_dir, module_id))?;
+    finish().inspect_err(|_| discard_staged_install(&updated_dir, module_id, &live))?;
 
     println!("- Module installed successfully!");
     info!("Module {module_id} installed successfully!");
@@ -900,9 +903,49 @@ fn install_module_to_system(zip: &str) -> Result<String> {
 /// A failed install must not leave a staged module: the next boot would move the partial
 /// modules_update/<id> over the installed module (handle_updated_modules). The update marker of an
 /// earlier staged install goes too, as ensure_clean_dir already removed that staging dir.
-fn discard_staged_install(updated_dir: &Path, module_id: &str) {
+fn discard_staged_install(updated_dir: &Path, module_id: &str, live: &LiveModuleState) {
     let _ = remove_dir_all(updated_dir);
     let _ = std::fs::remove_file(Path::new(MODULE_DIR).join(module_id).join(UPDATE_FILE_NAME));
+    live.restore(module_id);
+}
+
+/// What installer.sh may change in the live modules/<id> before ksud decides the install worked:
+/// it removes the disable and remove markers and copies the new module.prop there
+struct LiveModuleState {
+    existed: bool,
+    prop: Option<Vec<u8>>,
+    disable: bool,
+    remove: bool,
+}
+
+impl LiveModuleState {
+    fn capture(module_id: &str) -> Self {
+        let dir = Path::new(MODULE_DIR).join(module_id);
+        Self {
+            existed: dir.is_dir(),
+            prop: std::fs::read(dir.join("module.prop")).ok(),
+            disable: dir.join(defs::DISABLE_FILE_NAME).exists(),
+            remove: dir.join(defs::REMOVE_FILE_NAME).exists(),
+        }
+    }
+
+    /// A failed install leaves the installed module as it was (or absent, for a first install)
+    fn restore(&self, module_id: &str) {
+        let dir = Path::new(MODULE_DIR).join(module_id);
+        if !self.existed {
+            let _ = remove_dir_all(&dir);
+            return;
+        }
+        if let Some(prop) = &self.prop {
+            let _ = std::fs::write(dir.join("module.prop"), prop);
+        }
+        if self.disable {
+            let _ = ensure_file_exists(dir.join(defs::DISABLE_FILE_NAME));
+        }
+        if self.remove {
+            let _ = ensure_file_exists(dir.join(defs::REMOVE_FILE_NAME));
+        }
+    }
 }
 
 pub fn install_module(zip: &str) -> Result<()> {
