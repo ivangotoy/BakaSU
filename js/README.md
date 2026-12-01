@@ -384,7 +384,7 @@ if (!id) {
 - `readFloat(id: string): number` — Read 32-bit float
 - `readDouble(id: string): number` — Read 64-bit double
 - `readUTF(id: string): string` — Read UTF string
-- `readLine(id: string): string | null` — Read line
+- `readLine(id: string): string | null` — Read line (at most 64 KiB per call: a longer line comes back in parts)
 - `write(id: string, b: number): void` — Write single byte
 - `writeBase64(id: string, data: string): void` — Write base64 data
 - `writeBoolean(id: string, v: boolean): void` — Write boolean

@@ -42,6 +42,23 @@ class WebUIFileInterfaceTest {
         raf.closeAll()
     }
 
+    // a file without line breaks is read one chunk per readLine call, not whole
+    @Test
+    fun randomAccessReadLineIsBoundedAndKeepsLineEnds() {
+        val chunk = ManagedInputStream.MAX_CHUNK_SIZE
+        val file = File(dir, "lines.txt").apply { writeText("a\r\nb\rc\n" + "x".repeat(chunk + 10)) }
+        val raf = RandomAccessFileInterface()
+        val id = raf.open(file.path, "r")
+
+        assertEquals("a", raf.readLine(id))
+        assertEquals("b", raf.readLine(id))
+        assertEquals("c", raf.readLine(id))
+        assertEquals(chunk, raf.readLine(id)!!.length)
+        assertEquals("x".repeat(10), raf.readLine(id))
+        assertEquals(null, raf.readLine(id))
+        raf.closeAll()
+    }
+
     // each WebUI has its own KsuIO; destroying one leaves the other's streams open
     @Test
     fun destroyingOneKsuIoKeepsTheOthersStreams() {

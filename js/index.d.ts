@@ -152,6 +152,7 @@ interface RandomAccessFileInstance {
     readFloat(id: string): number;
     readDouble(id: string): number;
     readUTF(id: string): string;
+    /** At most 64 KiB per call: a longer line comes back in parts. */
     readLine(id: string): string | null;
     write(id: string, b: number): void;
     writeBase64(id: string, data: string): void;

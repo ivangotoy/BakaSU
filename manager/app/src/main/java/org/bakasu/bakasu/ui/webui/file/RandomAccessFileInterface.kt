@@ -95,8 +95,28 @@ class RandomAccessFileInterface {
     @JavascriptInterface
     fun readLine(id: String): String? = runCatching {
         val raf = openFiles[id] ?: return null
-        synchronized(raf) { raf.readLine() }
+        synchronized(raf) { readLineCapped(raf) }
     }.onFailure { Log.e(TAG, "RandomAccessFile readLine failed", it) }.getOrNull()
+
+    /**
+     * RandomAccessFile.readLine (bytes as Latin-1, ends at \n, \r or \r\n, null at EOF), but at most
+     * one chunk per call like readBytes: a file without line breaks is not read whole into one string.
+     */
+    private fun readLineCapped(raf: SuRandomAccessFile): String? {
+        val line = StringBuilder()
+        var c = -1
+        while (line.length < ManagedInputStream.MAX_CHUNK_SIZE) {
+            c = raf.read()
+            if (c == -1 || c == '\n'.code) break
+            if (c == '\r'.code) {
+                val next = raf.getFilePointer()
+                if (raf.read() != '\n'.code) raf.seek(next)
+                break
+            }
+            line.append(c.toChar())
+        }
+        return if (c == -1 && line.isEmpty()) null else line.toString()
+    }
 
     @JavascriptInterface
     fun write(id: String, b: Int): Unit = runCatching {
