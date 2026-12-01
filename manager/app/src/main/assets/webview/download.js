@@ -83,9 +83,15 @@
         }
 
         if (url.protocol === 'blob:' || url.protocol === 'data:' || isInternal) {
-            const blob = (url.protocol === 'blob:' && blobMap.has(url.href))
-                ? blobMap.get(url.href)
-                : await (await fetch(url.href, { credentials: 'include' })).blob();
+            let blob;
+            if (url.protocol === 'blob:' && blobMap.has(url.href)) {
+                blob = blobMap.get(url.href);
+            } else {
+                // a missing file answers 404 with no body: never save that as an empty download
+                const response = await fetch(url.href, { credentials: 'include' });
+                if (!response.ok) throw new Error('HTTP ' + response.status + ' for ' + url.href);
+                blob = await response.blob();
+            }
 
             if (blob.size > SIZE_THRESHOLD) {
                 await downloadChunked(blob, fileName);
