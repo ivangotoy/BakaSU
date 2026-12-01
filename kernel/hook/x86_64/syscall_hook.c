@@ -258,8 +258,8 @@ static __always_inline bool my_do_syscall_x64(struct pt_regs *regs, int nr)
     return false;
 }
 
-// Before 5.12 the kernel entry calls do_syscall_64(unsigned long nr, struct pt_regs *regs)
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 12, 0)
+// Before 5.14 the kernel entry calls do_syscall_64(unsigned long nr, struct pt_regs *regs)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 14, 0)
 static void __nocfi my_do_syscall_64(unsigned long unr, struct pt_regs *regs)
 {
     int nr = unr;
