@@ -2685,6 +2685,11 @@ pub fn patch_boot(args: &BootPatchV2Args) -> Result<()> {
     temporary
         .flush()
         .context("cannot flush patched boot image")?;
+    // on disk before the rename: a crash must not leave a short image under the output name
+    temporary
+        .as_file()
+        .sync_all()
+        .context("cannot sync patched boot image")?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
