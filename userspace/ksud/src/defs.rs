@@ -148,3 +148,30 @@ pub fn parse_umount_list(buffer: &[u8]) -> anyhow::Result<Vec<(String, u32)>> {
 
 #[cfg(target_os = "android")]
 pub use android::*;
+
+#[cfg(test)]
+mod tests {
+    use super::parse_umount_list;
+
+    fn entry(path: &str, flags: u32) -> Vec<u8> {
+        let mut bytes = path.as_bytes().to_vec();
+        bytes.push(0);
+        bytes.extend_from_slice(&flags.to_ne_bytes());
+        bytes
+    }
+
+    #[test]
+    fn umount_list_stops_at_the_zeroed_tail_of_a_shrunk_list() {
+        // sized for three entries, the list lost one before GETLIST: the rest is zeroed
+        let mut buffer = entry("/system/app", 2);
+        buffer.extend(entry("/vendor", 0));
+        buffer.resize(buffer.len() + entry("/product", 0).len(), 0);
+
+        let list = parse_umount_list(&buffer).unwrap();
+
+        assert_eq!(
+            list,
+            vec![("/system/app".to_string(), 2), ("/vendor".to_string(), 0)]
+        );
+    }
+}
