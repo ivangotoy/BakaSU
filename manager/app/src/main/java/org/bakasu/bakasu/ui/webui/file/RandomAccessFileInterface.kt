@@ -99,23 +99,48 @@ class RandomAccessFileInterface {
     }.onFailure { Log.e(TAG, "RandomAccessFile readLine failed", it) }.getOrNull()
 
     /**
-     * RandomAccessFile.readLine (bytes as Latin-1, ends at \n, \r or \r\n, null at EOF), but at most
-     * one chunk per call like readBytes: a file without line breaks is not read whole into one string.
+     * A line as libsu's root file readLine returns it (ends at \n, a \r before it is dropped, UTF-8,
+     * null at EOF), but at most one chunk per call like readBytes: a file without line breaks is
+     * not read whole into one string. One read call per line keeps the root (shell) path at one
+     * round trip instead of one per byte.
      */
     private fun readLineCapped(raf: SuRandomAccessFile): String? {
-        val line = StringBuilder()
-        var c = -1
-        while (line.length < ManagedInputStream.MAX_CHUNK_SIZE) {
-            c = raf.read()
-            if (c == -1 || c == '\n'.code) break
-            if (c == '\r'.code) {
-                val next = raf.getFilePointer()
-                if (raf.read() != '\n'.code) raf.seek(next)
-                break
-            }
-            line.append(c.toChar())
+        val max = ManagedInputStream.MAX_CHUNK_SIZE
+        val start = raf.getFilePointer()
+        // one byte more than a chunk: a chunk-long line still ends at its own \n
+        val buf = ByteArray(max + 1)
+        var n = 0
+        while (n < buf.size) {
+            val r = raf.read(buf, n, buf.size - n)
+            if (r <= 0) break
+            n += r
         }
-        return if (c == -1 && line.isEmpty()) null else line.toString()
+        if (n == 0) return null
+        val newline = (0 until n).firstOrNull { buf[it] == '\n'.code.toByte() }
+        val (end, next) = if (newline != null) {
+            newline to newline + 1
+        } else {
+            val cut = utf8Boundary(buf, minOf(n, max))
+            cut to cut
+        }
+        raf.seek(start + next)
+        val len = if (newline != null && end > 0 && buf[end - 1] == '\r'.code.toByte()) end - 1 else end
+        return String(buf, 0, len, Charsets.UTF_8)
+    }
+
+    /** [n], moved back so that a multi-byte UTF-8 character at the end of the chunk is not split */
+    private fun utf8Boundary(buf: ByteArray, n: Int): Int {
+        var lead = n - 1
+        while (lead > 0 && (buf[lead].toInt() and 0xC0) == 0x80) lead--
+        val b = buf[lead].toInt() and 0xFF
+        val size = when {
+            b < 0x80 -> 1
+            b >= 0xF0 -> 4
+            b >= 0xE0 -> 3
+            b >= 0xC0 -> 2
+            else -> 1
+        }
+        return if (lead > 0 && lead + size > n) lead else n
     }
 
     @JavascriptInterface

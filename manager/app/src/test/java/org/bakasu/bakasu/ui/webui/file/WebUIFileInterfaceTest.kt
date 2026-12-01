@@ -46,16 +46,32 @@ class WebUIFileInterfaceTest {
     @Test
     fun randomAccessReadLineIsBoundedAndKeepsLineEnds() {
         val chunk = ManagedInputStream.MAX_CHUNK_SIZE
-        val file = File(dir, "lines.txt").apply { writeText("a\r\nb\rc\n" + "x".repeat(chunk + 10)) }
+        val text = "a\r\nb\n\u00e9\u20ac\n" + "x".repeat(chunk) + "\n" + "y".repeat(chunk + 10)
+        val file = File(dir, "lines.txt").apply { writeText(text, Charsets.UTF_8) }
         val raf = RandomAccessFileInterface()
         val id = raf.open(file.path, "r")
 
         assertEquals("a", raf.readLine(id))
         assertEquals("b", raf.readLine(id))
-        assertEquals("c", raf.readLine(id))
+        assertEquals("\u00e9\u20ac", raf.readLine(id))
+        // a line of exactly one chunk ends at its own line break, with no empty line after it
         assertEquals(chunk, raf.readLine(id)!!.length)
-        assertEquals("x".repeat(10), raf.readLine(id))
+        assertEquals(chunk, raf.readLine(id)!!.length)
+        assertEquals("y".repeat(10), raf.readLine(id))
         assertEquals(null, raf.readLine(id))
+        raf.closeAll()
+    }
+
+    // a chunk boundary inside a multi-byte character does not split it
+    @Test
+    fun randomAccessReadLineKeepsCharactersWhole() {
+        val chunk = ManagedInputStream.MAX_CHUNK_SIZE
+        val file = File(dir, "wide.txt").apply { writeText("x".repeat(chunk - 1) + "\u20ac" + "z", Charsets.UTF_8) }
+        val raf = RandomAccessFileInterface()
+        val id = raf.open(file.path, "r")
+
+        assertEquals("x".repeat(chunk - 1), raf.readLine(id))
+        assertEquals("\u20acz", raf.readLine(id))
         raf.closeAll()
     }
 
