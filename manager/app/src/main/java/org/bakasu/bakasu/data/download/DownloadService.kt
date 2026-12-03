@@ -4,7 +4,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
@@ -43,6 +45,7 @@ import org.bakasu.bakasu.domain.model.DownloadStatus
 import org.bakasu.bakasu.domain.model.DownloadVerificationFailure
 import org.bakasu.bakasu.domain.model.ExpectedFile
 import org.bakasu.bakasu.ui.MainActivity
+import org.bakasu.bakasu.ui.MainActivityAlias
 import org.koin.android.ext.android.inject
 
 class DownloadService : Service() {
@@ -458,7 +461,9 @@ class DownloadService : Service() {
             .setAutoCancel(true)
 
         // Add "Install" action button
-        val installIntent = Intent(this, MainActivity::class.java).apply {
+        val mainState = packageManager.getComponentEnabledSetting(ComponentName(this, MainActivity::class.java))
+        val installIntent = Intent().apply {
+            setClassName(this@DownloadService, launcherActivityName(mainState))
             action = ACTION_INSTALL_MODULE
             putExtra(EXTRA_MODULE_URI, uri.toString())
             putExtra(EXTRA_DOWNLOAD_ID, id)
@@ -593,4 +598,10 @@ class DownloadService : Service() {
         serviceScope.cancel()
         super.onDestroy()
     }
+}
+
+// MainActivity is disabled while the alternative launcher icon is on: target the enabled entry
+internal fun launcherActivityName(mainActivityState: Int): String {
+    if (mainActivityState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED) return MainActivityAlias::class.java.name
+    return MainActivity::class.java.name
 }
