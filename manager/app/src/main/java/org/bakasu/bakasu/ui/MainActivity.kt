@@ -25,6 +25,7 @@ import org.bakasu.bakasu.domain.usecase.EnsureManagerInstalledUseCase
 import org.bakasu.bakasu.domain.usecase.ObserveStartupStateUseCase
 import org.bakasu.bakasu.ui.activity.util.ThemeUtils
 import org.bakasu.bakasu.ui.theme.KernelSUTheme
+import org.bakasu.bakasu.ui.util.retargetModuleShortcuts
 import org.bakasu.bakasu.ui.viewmodel.HomeUiAction
 import org.bakasu.bakasu.ui.viewmodel.HomeViewModel
 import org.bakasu.bakasu.ui.viewmodel.ModuleUiAction
@@ -102,6 +103,8 @@ open class MainActivity : ComponentActivity() {
 
             // Initialize app state once.
             if (!isInitialized) {
+                // the running activity is the enabled launcher entry
+                retargetModuleShortcuts(this, componentName)
                 initializeData()
                 isInitialized = true
             }

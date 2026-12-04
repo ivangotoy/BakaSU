@@ -23,6 +23,7 @@ import org.bakasu.bakasu.magica.BootCompletedReceiver
 import org.bakasu.bakasu.ui.theme.BackgroundManager
 import org.bakasu.bakasu.ui.theme.CardConfig
 import org.bakasu.bakasu.ui.theme.ThemeConfig
+import org.bakasu.bakasu.ui.util.retargetModuleShortcuts
 
 class SettingsPlatformRepository(
     private val application: Application,
@@ -346,6 +347,9 @@ class SettingsPlatformRepository(
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
             PackageManager.DONT_KILL_APP,
         )
+        // move module shortcuts while both entries are enabled: the system disables shortcuts
+        // whose launcher activity is disabled
+        retargetModuleShortcuts(application, if (useAlt) alias else main)
         application.packageManager.setComponentEnabledSetting(
             if (useAlt) main else alias,
             PackageManager.COMPONENT_ENABLED_STATE_DISABLED,

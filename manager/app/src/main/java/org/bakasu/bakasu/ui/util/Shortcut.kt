@@ -4,7 +4,6 @@ import android.app.AppOpsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -18,7 +17,6 @@ import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import org.bakasu.bakasu.R
 import org.bakasu.bakasu.data.shell.ShortcutRepository
-import org.bakasu.bakasu.ui.MainActivity
 import org.bakasu.bakasu.ui.screen.main.ShortcutType
 
 class Shortcut(
@@ -44,27 +42,6 @@ class Shortcut(
             .build()
     }
 
-    /**
-     * Resolves the launcher entry that is enabled right now.
-     *
-     * The alternative icon is implemented as an activity-alias, and enabling it disables
-     * [MainActivity]. A pinned shortcut whose intent targets a disabled component cannot be
-     * launched, so every shortcut intent must point at the component that is currently enabled
-     * instead of assuming [MainActivity] is always available.
-     */
-    private fun enabledLauncherComponent(context: Context): ComponentName {
-        val mainActivity = ComponentName(context, MainActivity::class.java.name)
-        val mainActivityAlias = ComponentName(context, "${MainActivity::class.java.name}Alias")
-        val mainState = context.packageManager.getComponentEnabledSetting(mainActivity)
-        val component = if (mainState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
-            mainActivityAlias
-        } else {
-            mainActivity
-        }
-        Log.d(TAG, "enabledLauncherComponent: mainState=$mainState, component=$component")
-        return component
-    }
-
     fun createModuleActionShortcut(
         context: Context,
         moduleId: String,
@@ -73,12 +50,11 @@ class Shortcut(
         intentToken: String,
     ) {
         val shortcutId = "module_action_$moduleId"
-        val shortcutIntent = Intent().apply {
-            component = enabledLauncherComponent(context)
-            action = Intent.ACTION_VIEW
-            data = buildShortcutUri(moduleId, ShortcutType.Action, intentToken)
-            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        }
+        val shortcutIntent = shortcutIntent(
+            context,
+            buildShortcutUri(moduleId, ShortcutType.Action, intentToken),
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+        )
         createModuleShortcut(
             context = context,
             moduleId = moduleId,
@@ -98,12 +74,11 @@ class Shortcut(
         intentToken: String,
     ) {
         val shortcutId = "module_webui_$moduleId"
-        val shortcutIntent = Intent().apply {
-            component = enabledLauncherComponent(context)
-            action = Intent.ACTION_VIEW
-            data = buildShortcutUri(moduleId, ShortcutType.WebUI, intentToken)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        }
+        val shortcutIntent = shortcutIntent(
+            context,
+            buildShortcutUri(moduleId, ShortcutType.WebUI, intentToken),
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
+        )
         createModuleShortcut(
             context = context,
             moduleId = moduleId,
@@ -426,5 +401,63 @@ class Shortcut(
         } catch (t: Throwable) {
             Log.w(TAG, "openAppDetailsSettings: failed to launch settings: ${t.message}", t)
         }
+    }
+}
+
+// ShortcutInfo.DISABLED_REASON_APP_CHANGED (API 28): the system disabled the shortcut because its
+// launcher activity stopped being a main activity. Shortcuts the app disabled itself keep theirs.
+private const val DISABLED_REASON_APP_CHANGED = 2
+
+/**
+ * Builds a shortcut intent that names no component.
+ *
+ * The alternative icon is an activity-alias, and switching icons disables one of
+ * MainActivity and MainActivityAlias. Both declare the same ksu://action and ksu://webui
+ * filters, so an intent limited to this package resolves to whichever one is enabled when
+ * the shortcut is tapped.
+ */
+internal fun shortcutIntent(context: Context, uri: Uri, flags: Int): Intent = Intent(Intent.ACTION_VIEW, uri).apply {
+    setPackage(context.packageName)
+    addFlags(flags)
+}
+
+internal fun isModuleShortcutId(id: String): Boolean = id.startsWith("module_action_") || id.startsWith("module_webui_")
+
+/** True when the system, not the app, disabled the shortcut after a launcher activity switch. */
+internal fun disabledByActivitySwitch(enabled: Boolean, disabledReason: Int): Boolean = !enabled && disabledReason == DISABLED_REASON_APP_CHANGED
+
+/**
+ * Points every module shortcut at [launcher] and drops the fixed component older builds put in
+ * the intent.
+ *
+ * The system disables a dynamic shortcut whose activity stops being a main activity, so an icon
+ * switch must move the shortcuts to the new launcher activity while both are still enabled
+ * (call between enabling the new one and disabling the old one). Shortcuts the system already
+ * disabled after an earlier switch are enabled again; ones the app disabled stay disabled.
+ */
+internal fun retargetModuleShortcuts(context: Context, launcher: ComponentName) {
+    try {
+        val all = ShortcutManagerCompat.getShortcuts(
+            context,
+            ShortcutManagerCompat.FLAG_MATCH_PINNED or ShortcutManagerCompat.FLAG_MATCH_DYNAMIC,
+        ).filter { isModuleShortcutId(it.id) }.distinctBy { it.id }
+        val revive = all.filter { disabledByActivitySwitch(it.isEnabled, it.disabledReason) }
+        val update = all.filter { info ->
+            val data = info.intent.data
+            data != null && (info.activity != launcher || info.intent.component != null || info in revive)
+        }.map { info ->
+            val old = info.intent
+            // unset fields (icon) keep their stored value: updateShortcuts copies non-null fields only
+            ShortcutInfoCompat.Builder(context, info.id)
+                .setShortLabel(info.shortLabel)
+                .setActivity(launcher)
+                .setIntent(shortcutIntent(context, old.data!!, old.flags))
+                .build()
+        }
+        if (revive.isNotEmpty()) ShortcutManagerCompat.enableShortcuts(context, revive)
+        val updated = update.isEmpty() || ShortcutManagerCompat.updateShortcuts(context, update)
+        Log.d("ModuleShortcut", "retargetModuleShortcuts: revived=${revive.size}, updated=${update.size}/$updated")
+    } catch (t: Throwable) {
+        Log.w("ModuleShortcut", "retargetModuleShortcuts: ${t.message}", t)
     }
 }
