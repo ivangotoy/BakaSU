@@ -278,6 +278,15 @@ class Shortcut(
             Log.w(TAG, "deleteShortcut: removeDynamicShortcuts exception for id=$id: ${t.message}", t)
         }
         try {
+            // disabling keeps the reason of a shortcut the system already disabled, and
+            // retargetModuleShortcuts enables those again: clear it so the app becomes the reason
+            val systemDisabled = ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
+                .filter { it.id == id && disabledByActivitySwitch(it.isEnabled, it.disabledReason) }
+            if (systemDisabled.isNotEmpty()) ShortcutManagerCompat.enableShortcuts(context, systemDisabled)
+        } catch (t: Throwable) {
+            Log.w(TAG, "deleteShortcut: enableShortcuts exception for id=$id: ${t.message}", t)
+        }
+        try {
             ShortcutManagerCompat.disableShortcuts(context, listOf(id), "")
             Log.d(TAG, "deleteShortcut: disabled shortcut id=$id")
         } catch (t: Throwable) {
