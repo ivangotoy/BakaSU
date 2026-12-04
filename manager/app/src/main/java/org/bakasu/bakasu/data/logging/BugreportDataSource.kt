@@ -118,10 +118,15 @@ fun getBugreportFile(context: Context, ksuCliRepository: KsuCliRepository): File
 
     val targetFile = File(context.cacheDir, "KernelSU_bugreport_$current.tar.gz")
 
-    val tar = shell.newJob().add("tar czf ${targetFile.absolutePath} -C ${bugreportDir.absolutePath} .").exec()
+    targetFile.createNewFile()
+    val tarResult = shell.newJob()
+        .add("tar -czf - -C ${bugreportDir.absolutePath} . > ${targetFile.absolutePath}").exec()
     shell.newJob().add("rm -rf ${bugreportDir.absolutePath}").exec()
-    shell.newJob().add("chmod 0644 ${targetFile.absolutePath}").exec()
-    if (!tar.isSuccess || !targetFile.isFile) throw IOException("bugreport archive was not created")
+
+    if (!tarResult.isSuccess) {
+        targetFile.delete()
+        throw IOException("Failed to create bugreport archive")
+    }
 
     return targetFile
 }

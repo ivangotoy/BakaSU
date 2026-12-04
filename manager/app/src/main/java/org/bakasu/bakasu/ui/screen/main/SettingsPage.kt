@@ -80,6 +80,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -152,6 +153,7 @@ fun SettingsPage(bottomPadding: Dp) {
         var showBottomsheet by remember { mutableStateOf(false) }
         val logSaved = stringResource(R.string.log_saved)
         val logSaveFailed = stringResource(R.string.log_save_failed)
+        val operationFailed = stringResource(R.string.operation_failed)
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
         val exportBugreportLauncher = rememberLauncherForActivityResult(
@@ -160,16 +162,23 @@ fun SettingsPage(bottomPadding: Dp) {
             if (uri == null) return@rememberLauncherForActivityResult
             scope.launch(Dispatchers.IO) {
                 loadingDialog.show()
-                val saved = runCatching {
-                    // no stream means nothing was written: a failure, not "saved"
-                    (context.contentResolver.openOutputStream(uri) ?: error("no output stream")).use { output ->
-                        generateBugreport().inputStream().use {
-                            it.copyTo(output)
+                val message = try {
+                    val output = context.contentResolver.openOutputStream(uri)
+                        ?: error("Failed to open output stream for $uri")
+                    output.use { out ->
+                        generateBugreport().inputStream().use { input ->
+                            input.copyTo(out)
                         }
                     }
-                }.isSuccess
-                loadingDialog.hide()
-                snackBarHost.showReplacingSnackbar(if (saved) logSaved else logSaveFailed)
+                    logSaved
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    e.message?.let { "$operationFailed: $it" } ?: operationFailed
+                } finally {
+                    loadingDialog.hide()
+                }
+                snackBarHost.showReplacingSnackbar(message)
             }
         }
 
