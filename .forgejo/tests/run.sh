@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Offline tests for .forgejo/manager-ci.sh and .forgejo/apk-cert.py: no network, no root, no
-# Android SDK. Runs the real script modes against fixture git repositories, a fake forge
-# (fake-curl.py) and stub build tools, all inside a temp dir created here.
+# Offline tests for .forgejo/manager-ci.sh, .forgejo/apk-cert.py, helpers of the ksud
+# installer.sh and the kernel/tools make probes: no network, no root, no Android SDK. Runs the
+# real script modes against fixture git repositories, a fake forge (fake-curl.py), stub build
+# tools and a made-up kernel source tree, all inside a temp dir created here.
 #
-#   run.sh [tree]   tree whose .forgejo/ scripts are tested (default: this repository)
+#   run.sh [tree]   tree whose scripts are tested (default: this repository)
 # Checks are shell conditions in single quotes, evaluated by check(): variables are expanded
 # there and set for it (SC2016, SC2034 do not apply).
 # shellcheck disable=SC2016,SC2034
@@ -388,6 +389,31 @@ mkdir -p "$W/inst/bin" && printf '#!/bin/sh\nprintf "%%s\\n" "setfattr $*" >> "%
     > "$W/inst/replace.log" 2>&1
 check "installer: REPLACE entries become opaque directories (mark_replace defined)" \
     '[ -d "$W/inst/mod/system/app/X" ] && grep -qx "setfattr -n trusted.overlay.opaque -v y $W/inst/mod/system/app/X" "$W/inst/setfattr.log"'
+
+echo "--- kernel/tools probes, evaluated by make against a made-up kernel source tree"
+KT="$TREE/kernel/tools" K="$W/ksrc"
+printf 'print:\n\t@printf "%%s\\n" "$(ccflags-y)"\n' > "$W/print.mk"
+kmk() { # kmk <fragment> [target]: stdout and exit status of the fragment for the tree $K
+    make -s -f "$KT/$1" -f "$W/print.mk" srctree="$K" objtree="$K" REPO_NAME=KSU VERSION=5 PATCHLEVEL=10 "${2:-print}" 2>/dev/null
+}
+mkdir -p "$K/include/linux" "$K/kernel" "$K/security/selinux/include" "$K/security/selinux/ss"
+printf 'struct user_struct *alloc_uid(kuid_t);\n' > "$K/include/linux/sched.h"
+printf 'int seccomp_filter;\n' > "$K/kernel/seccomp.c"
+printf 'int seccomp;\n' > "$K/include/linux/seccomp.h"
+kmk kernel_compat.mk > "$W/kcompat.out"
+check "kernel_compat.mk: alloc_uid(kuid_t) in include/linux/sched.h sets KSU_HAS_MODERN_ALLOC_UID" \
+    'grep -qw -- -DKSU_HAS_MODERN_ALLOC_UID "$W/kcompat.out"'
+check "kernel_compat.mk: a missing put_seccomp_filter is reported as not found" \
+    'grep -qx -- "-- KSU/compat: put_seccomp_filter not found" "$W/kcompat.out" && grep -qw -- -DKSU_OPTIONAL_SECCOMP_FILTER_RELEASE "$W/kcompat.out"'
+for f in selinuxfs.c ss/status.c ss/services.c hooks.c; do printf '/* no static declarations */\n' > "$K/security/selinux/$f"; done
+printf 'struct selinux_ss;\n' > "$K/security/selinux/include/security.h"
+kmk static_export_check.mk > "$W/kexport.out"; kx=$?
+check "static_export_check.mk: the sidtab check is labelled sidtab" \
+    '[ "$kx" = 0 ] && grep -qx -- "-- KSU/symbol_export: export sidtab found" "$W/kexport.out" && [ "$(grep -c "context_struct_compute_av" "$W/kexport.out")" = 1 ]'
+rm "$K/security/selinux/selinuxfs.c"
+kmk static_export_check.mk > "$W/kexport-missing.out"; kx=$?
+check "static_export_check.mk: an unreadable source fails the check" \
+    '[ "$kx" != 0 ] && grep -qF "export write_op in your kernel'"'"'s selinuxfs.c" "$W/kexport-missing.out"'
 
 echo
 echo "forgejo tests: $npass passed, $nfail failed"
