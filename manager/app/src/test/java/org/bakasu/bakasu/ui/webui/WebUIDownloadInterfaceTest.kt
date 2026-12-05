@@ -1,7 +1,10 @@
 package org.bakasu.bakasu.ui.webui
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Base64
+import android.util.Log
+import android.webkit.WebView
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -68,5 +71,21 @@ class WebUIDownloadInterfaceTest {
 
         val downloads = File(storage, "Download")
         assertEquals(emptyList<String>(), downloads.list()?.toList().orEmpty())
+    }
+
+    // a URL that no app opens is logged without its user info and query (the android.jar stub WebView
+    // has no context, so startActivity fails and openExternal logs the URL)
+    @Test
+    fun openExternalFailureLogsTheUrlWithoutCredentials() {
+        val secret = "fixture-secret-" + 7
+        val state = WebUIState().apply { webView = WebView(ContextWrapper(null)) }
+        Log.messages.clear()
+
+        WebUIDownloadInterface(state).openExternal("https://user:$secret@example.com/path?token=$secret")
+
+        assertEquals(
+            listOf("WebUIDownload: Failed to open https://example.com/path"),
+            Log.messages.filter { it.startsWith("WebUIDownload: ") },
+        )
     }
 }
