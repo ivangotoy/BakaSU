@@ -629,25 +629,28 @@ static bool add_filename_trans(struct policydb *db, const char *s, const char *t
     key.tclass = cls->value;
     key.name = (char *)o;
 
-    struct filename_trans_datum *last = NULL, *old_owner = NULL;
+    struct filename_trans_datum *last = NULL, *old_owner = NULL, *match = NULL;
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0) || defined(KSU_COMPAT_HAS_HASHTAB_KEY_PARAMS)
     struct filename_trans_datum *trans = policydb_filenametr_search(db, &key);
 #else
     struct filename_trans_datum *trans = hashtab_search(&db->filename_trans, &key);
 #endif
+    // Walk the whole chain: the first datum holding src decides its type (filename_compute_type),
+    // and it may come after the datum with the requested otype
     while (trans) {
-        if (ebitmap_get_bit(&trans->stypes, src->value - 1)) {
+        if (!old_owner && ebitmap_get_bit(&trans->stypes, src->value - 1)) {
             if (trans->otype == def->value)
                 return true;
             // The datum may be shared with other source types: move only src below
             old_owner = trans;
         }
-        if (trans->otype == def->value)
-            break;
+        if (!match && trans->otype == def->value)
+            match = trans;
         last = trans;
         trans = trans->next;
     }
+    trans = match;
 
     if (trans == NULL) {
         trans = (struct filename_trans_datum *)kcalloc(1, sizeof(*trans), GFP_KERNEL);
