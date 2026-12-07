@@ -80,12 +80,12 @@ class WebUIDownloadInterface(private val state: WebUIState) {
         ensureNotificationChannel(notificationManager, context)
         notificationManager.notify(downloadId, buildProgressNotification(context, displayName, 0))
 
-        scope.launch {
+        scope.launchSave(onNotStarted = { notificationManager.cancel(downloadId) }) {
             val decoded = runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrElse {
                 Log.e(TAG, "Failed to decode $displayName", it)
                 notificationManager.notify(downloadId, buildFailureNotification(context, displayName))
                 postToast(context.getString(R.string.download_failed_content, displayName))
-                return@launch
+                return@launchSave
             }
             publishWithNotifications(
                 context,
@@ -176,20 +176,20 @@ class WebUIDownloadInterface(private val state: WebUIState) {
             ?: "application/octet-stream"
         ensureNotificationChannel(notificationManager, context)
         notificationManager.notify(notificationId, buildProgressNotification(context, download.fileName, 0))
-        scope.launch {
-            try {
-                publishWithNotifications(
-                    context,
-                    notificationManager,
-                    notificationId,
-                    download.fileName,
-                    mimeType,
-                    download.file.length(),
-                ) { FileInputStream(download.file) }
-            } finally {
-                BlobDownloadHandler.cancelDownload(downloadId)
-                blobSessions.remove(downloadId)
-            }
+        // destroy must not delete the spool while it is published: the save drops it when done
+        blobSessions.remove(downloadId)
+        scope.launchSave(
+            onNotStarted = { notificationManager.cancel(notificationId) },
+            onDone = { BlobDownloadHandler.cancelDownload(downloadId) },
+        ) {
+            publishWithNotifications(
+                context,
+                notificationManager,
+                notificationId,
+                download.fileName,
+                mimeType,
+                download.file.length(),
+            ) { FileInputStream(download.file) }
         }
         return true
     }
@@ -334,4 +334,20 @@ class WebUIDownloadInterface(private val state: WebUIState) {
         .setSmallIcon(android.R.drawable.stat_notify_error)
         .setAutoCancel(true)
         .build()
+}
+
+/**
+ * Run a save on [this] scope. A save that started runs to its end (it does not suspend) and posts its
+ * own result; one cancelled before it started (the WebUI closed first) calls [onNotStarted] instead,
+ * so its progress notification does not stay. [onDone] runs in both cases.
+ */
+internal fun CoroutineScope.launchSave(onNotStarted: () -> Unit, onDone: () -> Unit = {}, save: () -> Unit) {
+    var started = false
+    launch {
+        started = true
+        save()
+    }.invokeOnCompletion {
+        if (!started) onNotStarted()
+        onDone()
+    }
 }
