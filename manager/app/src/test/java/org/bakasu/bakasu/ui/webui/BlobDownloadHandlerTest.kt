@@ -73,7 +73,7 @@ class BlobDownloadHandlerTest {
             .apply { isAccessible = true }
             .get(BlobDownloadHandler) as Map<*, *>
         val session = pending[url.substringAfterLast('/')]!!
-        session.javaClass.getDeclaredField("createdAt").apply { isAccessible = true }
+        session.javaClass.getDeclaredField("lastWrite").apply { isAccessible = true }
             .setLong(session, System.currentTimeMillis() - 10 * 60 * 1000L)
         assertTrue(BlobDownloadHandler.writeChunk(url, Base64.encodeToString(byteArrayOf(1), Base64.NO_WRAP)))
 
