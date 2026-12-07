@@ -448,13 +448,23 @@ private fun Context.backgroundCropSize(): Pair<Int, Int> {
     return displayMetrics.widthPixels to displayMetrics.heightPixels
 }
 
-private fun createBackgroundCropOutputUri(context: Context, prefix: String): Uri {
-    val outputFile = File(context.cacheDir, "${prefix}_${System.currentTimeMillis()}.jpg").apply {
+/**
+ * A new, empty crop output file in [cacheDir]. The output of an earlier crop was copied into the
+ * background store when it was applied (or was never used), so it is deleted here: deleteOnExit does
+ * not run on Android, and every crop would otherwise leave its file in the cache.
+ */
+internal fun newBackgroundCropFile(cacheDir: File, prefix: String): File {
+    cacheDir.listFiles { file -> file.name.startsWith("background_crop_") && file.name.endsWith(".jpg") }
+        ?.forEach { it.delete() }
+    return File(cacheDir, "${prefix}_${System.currentTimeMillis()}.jpg").apply {
         parentFile?.mkdirs()
         delete()
         createNewFile()
-        deleteOnExit()
     }
+}
+
+private fun createBackgroundCropOutputUri(context: Context, prefix: String): Uri {
+    val outputFile = newBackgroundCropFile(context.cacheDir, prefix)
 
     return FileProvider.getUriForFile(
         context,
