@@ -200,7 +200,7 @@ class DownloadService : Service() {
             return
         }
         val job = serviceScope.launch {
-            val target = resolveAvailableTarget(
+            val target = reserveDownloadTarget(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
                 fileName,
             )
@@ -302,7 +302,7 @@ class DownloadService : Service() {
         expectedVersionCode: Int,
     ) {
         val job = serviceScope.launch {
-            val target = resolveAvailableTarget(
+            val target = reserveDownloadTarget(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
                 fileName,
             )
@@ -405,29 +405,6 @@ class DownloadService : Service() {
         if (progress - previous >= 2 || progress == 100) {
             notificationManager.notify(id, buildProgressNotification(id, fileName, progress))
             lastNotifiedProgress[id] = progress
-        }
-    }
-
-    private fun resolveAvailableTarget(
-        directory: File,
-        fileName: String,
-    ): File {
-        val dotIndex = fileName.lastIndexOf('.')
-        val baseName = if (dotIndex > 0) fileName.substring(0, dotIndex) else fileName
-        val extension = if (dotIndex > 0) fileName.substring(dotIndex) else ""
-
-        var index = 0
-        while (true) {
-            val candidateName = if (index == 0) {
-                fileName
-            } else {
-                "$baseName ($index)$extension"
-            }
-            val candidate = File(directory, candidateName)
-            if (!candidate.exists()) {
-                return candidate
-            }
-            index++
         }
     }
 
@@ -604,4 +581,25 @@ class DownloadService : Service() {
 internal fun launcherActivityName(mainActivityState: Int): String {
     if (mainActivityState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED) return MainActivityAlias::class.java.name
     return MainActivity::class.java.name
+}
+
+// Claim a free name in [directory] by creating the file: a download of the same name started at the
+// same time gets the next name instead of writing into, or deleting on failure, this one's file
+internal fun reserveDownloadTarget(directory: File, fileName: String): File {
+    val dotIndex = fileName.lastIndexOf('.')
+    val baseName = if (dotIndex > 0) fileName.substring(0, dotIndex) else fileName
+    val extension = if (dotIndex > 0) fileName.substring(dotIndex) else ""
+
+    var index = 0
+    while (true) {
+        val candidate = File(directory, if (index == 0) fileName else "$baseName ($index)$extension")
+        val created = try {
+            candidate.createNewFile()
+        } catch (e: IOException) {
+            // the directory cannot be written: writing this name fails and reports the error
+            return candidate
+        }
+        if (created) return candidate
+        index++
+    }
 }

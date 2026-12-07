@@ -18,7 +18,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import java.io.ByteArrayInputStream
-import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -31,6 +30,7 @@ import kotlinx.coroutines.launch
 import org.bakasu.bakasu.BuildConfig
 import org.bakasu.bakasu.R
 import org.bakasu.bakasu.data.download.DownloadService
+import org.bakasu.bakasu.data.download.reserveDownloadTarget
 import org.bakasu.bakasu.ui.screen.main.urlForLog
 
 /**
@@ -248,7 +248,7 @@ class WebUIDownloadInterface(private val state: WebUIState) {
 
         @Suppress("DEPRECATION")
         val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val target = resolveAvailableTarget(downloadsDir, displayName)
+        val target = reserveDownloadTarget(downloadsDir, displayName)
         try {
             open().use { input -> writeWebUIDownload(target, input, onBytesWritten = onBytesWritten) }
         } catch (throwable: Throwable) {
@@ -260,20 +260,6 @@ class WebUIDownloadInterface(private val state: WebUIState) {
             "${BuildConfig.APPLICATION_ID}.fileprovider",
             target,
         )
-    }
-
-    private fun resolveAvailableTarget(directory: File, fileName: String): File {
-        val dotIndex = fileName.lastIndexOf('.')
-        val baseName = if (dotIndex > 0) fileName.substring(0, dotIndex) else fileName
-        val extension = if (dotIndex > 0) fileName.substring(dotIndex) else ""
-
-        var index = 0
-        while (true) {
-            val candidateName = if (index == 0) fileName else "$baseName ($index)$extension"
-            val candidate = File(directory, candidateName)
-            if (!candidate.exists()) return candidate
-            index++
-        }
     }
 
     private fun postToast(message: String) {
