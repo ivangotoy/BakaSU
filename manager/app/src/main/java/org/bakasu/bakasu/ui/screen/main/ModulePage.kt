@@ -163,6 +163,7 @@ import org.bakasu.bakasu.ui.component.settings.SettingsBaseWidget
 import org.bakasu.bakasu.ui.component.settings.SettingsJumpPageWidget
 import org.bakasu.bakasu.ui.component.settings.SettingsTextFieldWidget
 import org.bakasu.bakasu.ui.navigation.LocalNavigator
+import org.bakasu.bakasu.ui.navigation.PendingNavigation
 import org.bakasu.bakasu.ui.navigation.Route
 import org.bakasu.bakasu.ui.screen.LabelText
 import org.bakasu.bakasu.ui.theme.CardConfig
@@ -202,6 +203,7 @@ enum class ShortcutType {
 fun ModulePage(bottomPadding: Dp) {
     val isModuleUriAccessible = koinInject<IsModuleUriAccessibleUseCase>()
     val takeModuleUriPermission = koinInject<TakeModuleUriPermissionUseCase>()
+    val pendingNavigation = koinInject<PendingNavigation>()
     val extractModuleName = koinInject<ExtractModuleNameUseCase>()
     val zipFileDetector = koinInject<ZipFileDetector>()
     val peekScript = koinInject<PeekOneshotScriptUseCase>()
@@ -496,7 +498,8 @@ fun ModulePage(bottomPadding: Dp) {
                     listState = listState,
                     modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
                     onUpdateModule = {
-                        navigator.push(Route.Flash.moduleUpdate(it.toString()))
+                        // called when the update download completes, possibly after an activity recreation
+                        pendingNavigation.post(Route.Flash.moduleUpdate(it.toString()))
                     },
                     onClickModule = { id, hasWebUi ->
                         val currentTime = System.currentTimeMillis()

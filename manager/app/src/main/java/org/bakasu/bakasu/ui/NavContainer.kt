@@ -66,6 +66,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -74,6 +75,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.bakasu.bakasu.R
+import org.bakasu.bakasu.di.applicationScopeQualifier
 import org.bakasu.bakasu.domain.model.CatalogModule
 import org.bakasu.bakasu.domain.model.ModuleReleaseAsset
 import org.bakasu.bakasu.domain.usecase.ExtractModuleIdUseCase
@@ -83,6 +85,7 @@ import org.bakasu.bakasu.ui.component.LocalRepositoryModuleInstall
 import org.bakasu.bakasu.ui.navigation.IntentDispatcher
 import org.bakasu.bakasu.ui.navigation.LocalNavigator
 import org.bakasu.bakasu.ui.navigation.Navigator
+import org.bakasu.bakasu.ui.navigation.PendingNavigation
 import org.bakasu.bakasu.ui.navigation.Route
 import org.bakasu.bakasu.ui.overscroll.StretchOverscrollCompensationScope
 import org.bakasu.bakasu.ui.overscroll.rememberCustomOverscrollFactory
@@ -163,18 +166,25 @@ fun NavContainer(
 
     val backStack = rememberNavBackStack<Route>(Route.Main)
     val navigator = remember(backStack) { Navigator(backStack) }
+    // a download that completes after an activity recreation still starts its install: its callback
+    // posts the route here (app scope) and the current container pushes it
+    val pendingNavigation = koinInject<PendingNavigation>()
+    val applicationScope = koinInject<CoroutineScope>(applicationScopeQualifier)
+    LaunchedEffect(navigator) {
+        pendingNavigation.pending.collect { if (it.isNotEmpty()) pendingNavigation.drain(navigator.backStack).forEach(navigator::push) }
+    }
     val installRepositoryModule: (Uri, CatalogModule, ModuleReleaseAsset, () -> Boolean) -> Unit = { uri, module, asset, canInstall ->
-        activity.lifecycleScope.launch(Dispatchers.IO) {
+        applicationScope.launch(Dispatchers.IO) {
             if (!canInstall()) return@launch
             val moduleId = if (module.isScript) module.moduleId else runCatching { extractModuleId(uri.toString()) }.getOrNull()
             withContext(Dispatchers.Main) {
                 if (!canInstall()) return@withContext
                 if (module.isScript && asset.expected != null) {
-                    navigator.push(Route.ScriptRun(uri.toString(), module.moduleId, asset.expected.size, asset.expected.sha256, displayName = module.moduleName))
+                    pendingNavigation.post(Route.ScriptRun(uri.toString(), module.moduleId, asset.expected.size, asset.expected.sha256, displayName = module.moduleName))
                 } else if (!moduleId.isNullOrBlank() && !module.isScript) {
-                    navigator.push(Route.Flash.modules(listOf(uri.toString())))
+                    pendingNavigation.post(Route.Flash.modules(listOf(uri.toString())))
                 } else {
-                    Toast.makeText(context, R.string.repo_error_module_archive, Toast.LENGTH_LONG).show()
+                    Toast.makeText(context.applicationContext, R.string.repo_error_module_archive, Toast.LENGTH_LONG).show()
                 }
             }
         }
