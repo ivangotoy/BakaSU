@@ -22,9 +22,28 @@ pub fn try_lock_exclusive(path: &Path) -> io::Result<Option<File>> {
     }
 }
 
+/// Takes an exclusive flock on `path` (created 0600 with its directory if missing), waiting for
+/// another holder: read-modify-write updates by concurrent ksud processes run one after the other.
+/// The lock lasts until the returned file is dropped.
+pub fn lock_exclusive(path: &Path) -> io::Result<File> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path)?;
+    file.lock()?;
+    Ok(file)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::try_lock_exclusive;
+    use super::{lock_exclusive, try_lock_exclusive};
+    use std::{fs, io::Write, path::Path, thread, time::Duration};
 
     #[test]
     fn second_lock_is_busy_until_the_first_is_dropped() {
@@ -37,5 +56,39 @@ mod tests {
 
         drop(first);
         assert!(try_lock_exclusive(&path).unwrap().is_some());
+    }
+
+    // two processes regenerate one output through the same fixed temp file (create, write, rename):
+    // under the lock the output is one whole rewrite, never a mix of both
+    #[test]
+    fn rewrites_through_one_temp_file_stay_whole_under_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("ksu/.preinit.lock");
+        let (tmp, out) = (
+            dir.path().join(".modules.rc.tmp"),
+            dir.path().join("modules.rc"),
+        );
+        let rewrite = |line: &'static str| {
+            let (lock, tmp, out) = (lock.clone(), tmp.clone(), out.clone());
+            thread::spawn(move || {
+                let _lock = lock_exclusive(&lock).unwrap();
+                let mut file = fs::File::create(&tmp).unwrap();
+                for _ in 0..20 {
+                    file.write_all(line.as_bytes()).unwrap();
+                    thread::sleep(Duration::from_millis(2));
+                }
+                fs::rename(&tmp, &out).unwrap();
+            })
+        };
+        let (a, b) = (rewrite("a\n"), rewrite("b\n"));
+        a.join().unwrap();
+        b.join().unwrap();
+
+        let content = fs::read_to_string(&out).unwrap();
+        assert!(
+            content == "a\n".repeat(20) || content == "b\n".repeat(20),
+            "{content:?}"
+        );
+        assert!(!Path::new(&tmp).exists());
     }
 }

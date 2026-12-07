@@ -638,6 +638,9 @@ fn regenerate_preinit_rc(
 /// Rebuild what the kernel picks up from the preinit partition on the next boot: modules.rc and
 /// the modules' preinit dirs.
 pub fn regenerate_preinit() -> Result<()> {
+    // concurrent module commands would write the same .modules.rc.tmp and preinit dirs at once
+    let _lock = crate::file_lock::lock_exclusive(Path::new(defs::PREINIT_LOCK_PATH))
+        .context("Failed to lock preinit regeneration")?;
     let preinit_str = preinit_ksu_dir();
     let con = preinit_con(preinit_str);
     // The candidates we are not using this boot; clean any leftover from them.
