@@ -170,10 +170,12 @@ static void ksu_task_work_dispatcher(struct callback_head *cb)
 }
 #endif
 
-void ksu_run_in_init_if_possible(void (*callback)(void *), void *data)
+// 0 once the callback is queued (or run); otherwise it never runs and the caller still owns data
+int ksu_run_in_init_if_possible(void (*callback)(void *), void *data)
 {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)
     struct task_struct *tsk;
+    int ret = 0;
 
     // pid 1 of the initial namespace, not of the caller's pid namespace
     rcu_read_lock();
@@ -181,13 +183,14 @@ void ksu_run_in_init_if_possible(void (*callback)(void *), void *data)
     rcu_read_unlock();
     if (!tsk) {
         pr_err("ksu run in init find init task err\n");
-        return;
+        return -ESRCH;
     }
 
     // GFP_ATOMIC here, i don't want think the caller is in atomic context or not
     struct ksu_task_work_struct *tw = kzalloc(sizeof(struct ksu_task_work_struct), GFP_ATOMIC);
     if (!tw) {
         pr_err("ksu run in init alloc tw err\n");
+        ret = -ENOMEM;
         goto put_task;
     }
 
@@ -195,15 +198,18 @@ void ksu_run_in_init_if_possible(void (*callback)(void *), void *data)
     tw->data = data;
     tw->cb.func = ksu_task_work_dispatcher;
 
-    if (task_work_add(tsk, &tw->cb, TWA_RESUME)) {
+    ret = task_work_add(tsk, &tw->cb, TWA_RESUME);
+    if (ret) {
         kfree(tw);
         pr_warn("ksu run in init add task_work failed\n");
     }
 
 put_task:
     put_task_struct(tsk);
+    return ret;
 #else
     callback(data);
+    return 0;
 #endif
 }
 

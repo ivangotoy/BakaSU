@@ -395,7 +395,7 @@ static inline u64 ksu_ktime_get_ns(void)
 #endif
 #endif
 
-extern void ksu_run_in_init_if_possible(void (*callback)(void *), void *data);
+extern int ksu_run_in_init_if_possible(void (*callback)(void *), void *data);
 
 extern struct key *init_session_keyring;
 extern void setup_ksu_cred_session_keyring(void);

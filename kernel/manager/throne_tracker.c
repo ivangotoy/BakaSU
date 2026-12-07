@@ -388,8 +388,9 @@ void track_throne(unsigned int flags)
         // renameat & userspace call
 
         do_track_throne(tts);
-    } else {
-        ksu_run_in_init_if_possible(do_track_throne, tts);
+    } else if (ksu_run_in_init_if_possible(do_track_throne, tts)) {
+        // never queued: do_track_throne will not free it
+        kfree(tts);
     }
 }
 
