@@ -393,18 +393,37 @@ impl<'a> PolicyStatement<'a> {
     }
 }
 
+/// The statements of one line: a ';' ends a statement and a '#' comments out the rest of the line,
+/// including statements after a ';', but not inside a "quoted name" (an open quote ends with the line)
+fn split_statements(line: &str) -> Vec<&str> {
+    let mut pieces = vec![];
+    let mut start = 0;
+    let mut quoted = false;
+    for (i, c) in line.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            ';' if !quoted => {
+                pieces.push(&line[start..i]);
+                start = i + 1;
+            }
+            '#' if !quoted => {
+                pieces.push(&line[start..i]);
+                return pieces;
+            }
+            _ => {}
+        }
+    }
+    pieces.push(&line[start..]);
+    pieces
+}
+
 fn parse_sepolicy<'a, 'b>(input: &'b str, strict: bool) -> Result<Vec<PolicyStatement<'a>>>
 where
     'b: 'a,
 {
     let mut statements = vec![];
 
-    // a '#' comments out the rest of its line, including statements after a ';'
-    for line in input.lines().flat_map(|line| {
-        line.split_once('#')
-            .map_or(line, |(code, _)| code)
-            .split(';')
-    }) {
+    for line in input.lines().flat_map(split_statements) {
         let trimmed_line = line.trim();
         if trimmed_line.is_empty() {
             continue;
