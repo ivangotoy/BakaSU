@@ -441,7 +441,13 @@ class KsuCliRepository(context: Context) {
         fun copyToCache(uri: Uri, name: String): File {
             val file = File(context.cacheDir, name)
             val input = resolver.openInputStream(uri) ?: throw IOException("cannot open $uri")
-            input.use { source -> file.outputStream().use { output -> source.copyTo(output) } }
+            try {
+                input.use { source -> file.outputStream().use { output -> source.copyTo(output) } }
+            } catch (e: Throwable) {
+                // no partial copy stays in the cache
+                file.delete()
+                throw e
+            }
             return file
         }
 
@@ -465,7 +471,7 @@ class KsuCliRepository(context: Context) {
             is LkmSelection.LkmUri -> {
                 lkmFile = try {
                     copyToCache(lkm.uri.toUri(), "kernelsu-tmp-lkm.ko")
-                } catch (e: IOException) {
+                } catch (e: Throwable) {
                     bootFile?.delete()
                     throw e
                 }
