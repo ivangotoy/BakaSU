@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::File,
     io::{Read, Write},
     path::Path,
@@ -347,9 +347,21 @@ pub fn save_config() -> Result<()> {
     // Keep persisted values of forced features, they are in effect again once
     // the boot config no longer forces them.
     let mut features = load_binary_config().unwrap_or_default();
+    // A feature an active module manages holds the module's value, not the user's: keep the
+    // saved one, like init_features, so it is back once the module is gone
+    let managed: HashSet<u32> = module::get_managed_features()
+        .unwrap_or_default()
+        .values()
+        .flatten()
+        .filter_map(|name| parse_feature_id(name).ok())
+        .map(|feature_id| feature_id as u32)
+        .collect();
 
     for feature_id in &FeatureId::ALL {
         let id = *feature_id as u32;
+        if managed.contains(&id) {
+            continue;
+        }
         if let Ok(state) = ksucalls::get_feature(id)
             && state.supported
             && !state.forced
