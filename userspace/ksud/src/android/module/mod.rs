@@ -953,6 +953,16 @@ impl LiveModuleState {
 pub fn install_module(zip: &str) -> Result<()> {
     ksucalls::ensure_uapi_version_matched()?;
 
+    // two installs share modules_update/<id>: the second would wipe the first's staging dir
+    ensure_dir_exists(defs::WORKING_DIR).with_context(|| "Failed to create working dir")?;
+    let Some(_install_lock) =
+        crate::file_lock::try_lock_exclusive(Path::new(defs::MODULE_INSTALL_LOCK_PATH))
+            .with_context(|| format!("failed to lock {}", defs::MODULE_INSTALL_LOCK_PATH))?
+    else {
+        println!("- Error: another module install is running; wait for it to finish");
+        bail!("another module install is running");
+    };
+
     let module_id = install_module_to_system(zip).inspect_err(|e| println!("- Error: {e}"))?;
     if let Err(e) = regenerate_preinit() {
         warn!("regenerate preinit failed: {e:#}");
