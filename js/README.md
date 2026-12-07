@@ -17,6 +17,8 @@ Spawns a **root** shell and runs a command within that shell, returning a Promis
   - `cwd` - Current working directory of the child process.
   - `env` - Environment key-value pairs.
 
+  `cwd` and each `env` key and value are pasted into the shell command line unquoted (`cd <cwd>;`, `export <key>=<value>;`): a value with spaces or shell characters is split or interpreted by the shell. Quote such values yourself.
+
 ```javascript
 import { exec } from 'kernelsu';
 
@@ -38,6 +40,8 @@ Returns a `ChildProcess` instance. Instances of `ChildProcess` represent spawned
 - `options` `<Object>`:
   - `cwd` `<string>` - Current working directory of the child process.
   - `env` `<Object>` - Environment key-value pairs.
+
+  `cwd` and each `env` key and value are pasted into the shell command line unquoted, as for `exec`. Quote such values yourself.
 
 Example of running `ls -lh /data`, capturing `stdout`, `stderr`, and the exit code:
 
