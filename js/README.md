@@ -291,6 +291,7 @@ if (file.exists()) {
 - `getUsableSpace(): number` — Usable space on partition
 - `newInputStream(): string` — Open input stream, returns stream ID
 - `newOutputStream(append?: boolean): string` — Open output stream, returns stream ID
+- `toString(): string` — The path the file was opened with (same as `getPath()`)
 
 #### io.FileInputStream
 
