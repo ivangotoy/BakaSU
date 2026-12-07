@@ -171,9 +171,7 @@ class WebUIDownloadInterface(private val state: WebUIState) {
         val download = BlobDownloadHandler.completeDownload(downloadId) ?: return false
         val notificationManager = context.getSystemService(NotificationManager::class.java)
         val notificationId = WEBUI_NOTIFICATION_ID_BASE + idCounter.incrementAndGet()
-        val mimeType = download.mimeType?.takeIf { it.isNotBlank() }
-            ?: MimeUtil.getMimeFromFileName(download.fileName)
-            ?: "application/octet-stream"
+        val mimeType = chunkedDownloadMimeType(download.mimeType, download.fileName)
         ensureNotificationChannel(notificationManager, context)
         notificationManager.notify(notificationId, buildProgressNotification(context, download.fileName, 0))
         // destroy must not delete the spool while it is published: the save drops it when done
@@ -334,6 +332,15 @@ class WebUIDownloadInterface(private val state: WebUIState) {
         .setSmallIcon(android.R.drawable.stat_notify_error)
         .setAutoCancel(true)
         .build()
+}
+
+/**
+ * The type a chunked save is published with. download.js sends application/octet-stream for a blob
+ * without a type, so that generic type, like a blank one, falls back to the guess from the file name.
+ */
+internal fun chunkedDownloadMimeType(given: String?, fileName: String): String {
+    val specific = given?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+    return specific ?: MimeUtil.getMimeFromFileName(fileName) ?: "application/octet-stream"
 }
 
 /**
