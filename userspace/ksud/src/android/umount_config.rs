@@ -55,10 +55,14 @@ pub fn load_umount_config() -> Result<()> {
 
 pub fn list_umount() -> Result<()> {
     // the manager reads this output: a config that does not parse lists as empty, as before
-    let json_raw = read_config().unwrap_or_else(|e| {
-        warn!("{e:#}");
-        Config::default()
-    });
+    let json_raw = match read_config() {
+        Ok(config) => config,
+        Err(e) if e.downcast_ref::<serde_json::Error>().is_some() => {
+            warn!("{e:#}");
+            Config::default()
+        }
+        Err(e) => return Err(e),
+    };
 
     let output: Vec<MountInfo> = json_raw
         .paths
