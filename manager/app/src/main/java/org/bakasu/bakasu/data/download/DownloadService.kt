@@ -326,6 +326,8 @@ class DownloadService : Service() {
 
                     else -> throw IOException("Unknown manager APK source")
                 }
+                // extractEntry does not check for cancellation: a cancelled download is not completed
+                ensureActive()
 
                 val uri = Uri.fromFile(target)
                 downloadRepository.markCompleted(id, uri.toString())
