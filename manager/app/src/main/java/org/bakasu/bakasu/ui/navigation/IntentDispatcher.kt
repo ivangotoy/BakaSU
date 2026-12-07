@@ -27,6 +27,7 @@ import org.bakasu.bakasu.ui.component.ZipFileInfo
 import org.bakasu.bakasu.ui.component.ZipType
 import org.bakasu.bakasu.ui.webui.WebUIActivity
 import org.koin.compose.koinInject
+import top.yukonga.miuix.kmp.nav.core.NavKey
 
 private const val SCHEME_KSU = "ksu"
 private const val HOST_ACTION = "action"
@@ -158,6 +159,9 @@ private fun resolveIntent(context: Context, intent: Intent, intentToken: String,
     }
 }
 
+// the app installs a module it downloaded on its own, and the download's notification offers the same install
+internal fun List<NavKey>.hasFlashOf(uris: List<String>): Boolean = any { it is Route.Flash && it.uris.any(uris::contains) }
+
 private fun parseValidatedDeepLink(uri: Uri?, intentToken: String): KsuDeepLink? {
     if (uri?.scheme != SCHEME_KSU) return null
 
@@ -217,7 +221,8 @@ fun IntentDispatcher(intentChannel: ReceiveChannel<Intent>) {
                 if (action.requiresConfirmation) {
                     pendingZipFiles = action.zipFileInfos
                 } else {
-                    navigator.push(Route.Flash.modules(action.zipFileInfos.map { it.uri }.map(Uri::toString)))
+                    val uris = action.zipFileInfos.map { it.uri }.map(Uri::toString)
+                    if (!navigator.backStack.hasFlashOf(uris)) navigator.push(Route.Flash.modules(uris))
                 }
             }
 
