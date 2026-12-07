@@ -1082,13 +1082,13 @@ static bool add_typeattribute(struct policydb *db, const char *type, const char 
         pr_info("type %s does not exist\n", type);
         return false;
     } else if (type_d->attribute) {
-        pr_info("type %s is an attribute\n", attr);
+        pr_info("type %s is an attribute\n", type);
         return false;
     }
 
     struct type_datum *attr_d = symtab_search(&db->p_types, attr);
     if (attr_d == NULL) {
-        pr_info("attribute %s does not exist\n", type);
+        pr_info("attribute %s does not exist\n", attr);
         return false;
     } else if (!attr_d->attribute) {
         pr_info("type %s is not an attribute \n", attr);
