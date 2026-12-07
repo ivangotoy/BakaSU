@@ -107,8 +107,8 @@ class RandomAccessFileInterface {
     private fun readLineCapped(raf: SuRandomAccessFile): String? {
         val max = ManagedInputStream.MAX_CHUNK_SIZE
         val start = raf.getFilePointer()
-        // one byte more than a chunk: a chunk-long line still ends at its own \n
-        val buf = ByteArray(max + 1)
+        // two bytes more than a chunk: a chunk-long line still ends at its own \n or \r\n
+        val buf = ByteArray(max + 2)
         var n = 0
         while (n < buf.size) {
             val r = raf.read(buf, n, buf.size - n)
@@ -117,6 +117,7 @@ class RandomAccessFileInterface {
         }
         if (n == 0) return null
         val newline = (0 until n).firstOrNull { buf[it] == '\n'.code.toByte() }
+            ?.takeIf { it <= max || buf[max] == '\r'.code.toByte() }
         val (end, next) = if (newline != null) {
             newline to newline + 1
         } else {

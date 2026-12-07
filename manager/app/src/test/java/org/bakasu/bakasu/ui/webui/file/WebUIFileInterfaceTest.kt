@@ -62,6 +62,20 @@ class WebUIFileInterfaceTest {
         raf.closeAll()
     }
 
+    // a line of exactly one chunk that ends in \r\n is one line, with no empty line after it
+    @Test
+    fun randomAccessReadLineEndsAChunkLongCrlfLine() {
+        val chunk = ManagedInputStream.MAX_CHUNK_SIZE
+        val file = File(dir, "crlf.txt").apply { writeText("x".repeat(chunk) + "\r\nz", Charsets.UTF_8) }
+        val raf = RandomAccessFileInterface()
+        val id = raf.open(file.path, "r")
+
+        assertEquals("x".repeat(chunk), raf.readLine(id))
+        assertEquals("z", raf.readLine(id))
+        assertEquals(null, raf.readLine(id))
+        raf.closeAll()
+    }
+
     // a chunk boundary inside a multi-byte character does not split it
     @Test
     fun randomAccessReadLineKeepsCharactersWhole() {
