@@ -1,6 +1,6 @@
 use std::{collections::HashMap, fs, io::Write, path::Path};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use log::{info, warn};
 use serde::{Deserialize, Serialize};
 
@@ -14,11 +14,12 @@ struct Config {
     paths: HashMap<String, u32>,
 }
 
+// a config that does not parse is an error and is left as is: defaults written over it would drop every entry
 fn read_config() -> Result<Config> {
     ensure_config()?;
     let content = fs::read_to_string(defs::UMOUNT_CONFIG_PATH)?;
-    let config: Config = serde_json::from_str(&content).unwrap_or_default();
-    Ok(config)
+    serde_json::from_str(&content)
+        .with_context(|| format!("{} does not parse", defs::UMOUNT_CONFIG_PATH))
 }
 
 fn write_config(config: &Config) -> Result<()> {
@@ -53,7 +54,11 @@ pub fn load_umount_config() -> Result<()> {
 }
 
 pub fn list_umount() -> Result<()> {
-    let json_raw = read_config()?;
+    // the manager reads this output: a config that does not parse lists as empty, as before
+    let json_raw = read_config().unwrap_or_else(|e| {
+        warn!("{e:#}");
+        Config::default()
+    });
 
     let output: Vec<MountInfo> = json_raw
         .paths
@@ -82,9 +87,8 @@ pub fn del_umount(target_path: &str) -> Result<()> {
 }
 
 pub fn wipe_umount() -> Result<()> {
-    let mut json_raw = read_config()?;
-    json_raw.paths.clear();
-    write_config(&json_raw)
+    // clearing needs nothing from the old config, so it also replaces one that does not parse
+    write_config(&Config::default())
 }
 
 fn ensure_config() -> Result<()> {
@@ -97,7 +101,7 @@ fn ensure_config() -> Result<()> {
     }
 
     let buf = fs::read_to_string(path)?;
-    if buf.trim().is_empty() || serde_json::from_str::<Config>(&buf).is_err() {
+    if buf.trim().is_empty() {
         let content = serde_json::to_string_pretty(&Config::default())?;
         write_replace(&content)?;
     }
