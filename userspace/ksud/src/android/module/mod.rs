@@ -1298,7 +1298,10 @@ pub fn get_managed_features() -> Result<HashMap<String, Vec<String>>> {
                 if let Some(feature_name) = key.strip_prefix("manage.")
                     && module_config::parse_bool_config(value)
                 {
-                    feature_list.push(feature_name.to_string());
+                    // one name per feature ("manage.4" is selinux_hide), so name checks match
+                    let name = crate::feature_id::parse_feature_id(feature_name)
+                        .map_or_else(|_| feature_name.to_string(), |id| id.name().to_string());
+                    feature_list.push(name);
                 }
             }
         }
