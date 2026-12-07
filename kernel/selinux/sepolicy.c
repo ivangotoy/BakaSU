@@ -1039,6 +1039,9 @@ static bool set_type_state(struct policydb *db, const char *type_name, bool perm
             if (ebitmap_set_bit(&db->permissive_map, type->value, permissive))
                 pr_info("Could not set bit in permissive map\n");
         };
+        // the written permissive map can gain every 64-bit chunk (u32 start + u64 map): keep db->len ahead
+        if (permissive)
+            db->len += (db->p_types.nprim / 64 + 1) * 3 * sizeof(u32);
     } else {
         type = (struct type_datum *)symtab_search(&db->p_types, type_name);
         if (type == NULL) {
@@ -1049,6 +1052,9 @@ static bool set_type_state(struct policydb *db, const char *type_name, bool perm
             pr_info("Could not set bit in permissive map\n");
             return false;
         }
+        // one set bit can add one 64-bit chunk to the written permissive map
+        if (permissive)
+            db->len += 3 * sizeof(u32);
     }
     return true;
 }
