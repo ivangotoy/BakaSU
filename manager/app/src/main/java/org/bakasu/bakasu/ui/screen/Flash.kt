@@ -138,6 +138,8 @@ fun FlashScreen(flashIt: FlashIt) {
     // 更新模块状态管理
     var hasUpdateExecuted by rememberSaveable { mutableStateOf(false) }
     var hasUpdateCompleted by rememberSaveable { mutableStateOf(false) }
+    // result of the run, kept across process death: a new FlashViewModel starts as FLASHING (back denied)
+    var finishedStatus by rememberSaveable { mutableStateOf<FlashingStatus?>(null) }
 
     val snackBarHost = LocalSnackbarHost.current
     val scope = rememberCoroutineScope()
@@ -197,6 +199,10 @@ fun FlashScreen(flashIt: FlashIt) {
         scrollBehavior.state.heightOffset = scrollBehavior.state.heightOffsetLimit
     }
 
+    LaunchedEffect(Unit) {
+        finishedStatus?.let { flashViewModel.dispatch(FlashUiAction.SetStatus(it)) }
+    }
+
     // 重置状态 (first composition of this entry only: a recreated screen keeps its restored state)
     var stateInitialized by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(flashIt) {
@@ -229,7 +235,7 @@ fun FlashScreen(flashIt: FlashIt) {
     // 处理更新模块安装
     LaunchedEffect(flashIt) {
         if (flashIt !is FlashIt.FlashModuleUpdate) return@LaunchedEffect
-        if (hasUpdateCompleted) return@LaunchedEffect
+        if (hasUpdateCompleted || finishedStatus != null) return@LaunchedEffect
 
         // started before a recreation: attach to that run, which replays its output from the start
         val reattach = hasUpdateExecuted
@@ -252,8 +258,10 @@ fun FlashScreen(flashIt: FlashIt) {
                 if (code != 0) {
                     text += "$errorCodeString $code.\n$checkLogString\n"
                     flashViewModel.dispatch(FlashUiAction.SetStatus(FlashingStatus.FAILED))
+                    finishedStatus = FlashingStatus.FAILED
                 } else {
                     flashViewModel.dispatch(FlashUiAction.SetStatus(FlashingStatus.SUCCESS))
+                    finishedStatus = FlashingStatus.SUCCESS
 
                     viewModel.dispatch(ModuleUiAction.MarkNeedRefresh)
                 }
@@ -306,7 +314,7 @@ fun FlashScreen(flashIt: FlashIt) {
     // 安装但排除更新模块
     LaunchedEffect(flashIt, flashEnabled) {
         if (flashIt is FlashIt.FlashModuleUpdate) return@LaunchedEffect
-        if (hasFlashCompleted) return@LaunchedEffect
+        if (hasFlashCompleted || finishedStatus != null) return@LaunchedEffect
 
         if (needJailbreakWarning && !flashEnabled) return@LaunchedEffect
 
@@ -347,6 +355,7 @@ fun FlashScreen(flashIt: FlashIt) {
                 if (code != 0) {
                     text += "$errorCodeString $code.\n$checkLogString\n"
                     flashViewModel.dispatch(FlashUiAction.SetStatus(FlashingStatus.FAILED))
+                    finishedStatus = FlashingStatus.FAILED
 
                     if (flashIt is FlashIt.FlashModules) {
                         flashViewModel.dispatch(
@@ -357,6 +366,7 @@ fun FlashScreen(flashIt: FlashIt) {
                     }
                 } else {
                     flashViewModel.dispatch(FlashUiAction.SetStatus(FlashingStatus.SUCCESS))
+                    finishedStatus = FlashingStatus.SUCCESS
 
                     viewModel.dispatch(ModuleUiAction.MarkNeedRefresh)
                 }
