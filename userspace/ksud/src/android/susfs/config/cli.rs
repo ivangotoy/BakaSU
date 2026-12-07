@@ -172,7 +172,7 @@ pub fn run(command: ConfigCommand) -> Result<()> {
                 config.set_enabled(true);
                 Ok(())
             })?;
-            // Recreate the ksu_susfs hard link once SUSFS management is enabled.
+            // Recreate the ksu_susfs link once SUSFS management is enabled.
             crate::assets::reconcile_susfs_link()
         }
         ConfigCommand::Disable => {
@@ -180,7 +180,7 @@ pub fn run(command: ConfigCommand) -> Result<()> {
                 config.set_enabled(false);
                 Ok(())
             })?;
-            // Remove the ksu_susfs hard link (only if it is a hard link to ksud),
+            // Remove the ksu_susfs link (only if it is a hard link or symlink to ksud),
             // without recreating it.
             crate::assets::reconcile_susfs_link()
         }
