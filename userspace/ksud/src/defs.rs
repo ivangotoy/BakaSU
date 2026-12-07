@@ -84,9 +84,11 @@ mod android {
     pub const DEFAULT_PACKAGE_NAME: &str = env!("KSU_PACKAGE_NAME");
 
     pub const UMOUNT_CONFIG_PATH: &str = concatcp!(WORKING_DIR, ".umount");
+    pub const UMOUNT_CONFIG_LOCK_PATH: &str = concatcp!(WORKING_DIR, ".umount.lock");
 
     pub const DYNAMIC_MANAGER: &str = concatcp!(WORKING_DIR, ".dynamic_manager");
     pub const SUSFS_CONFIG: &str = concatcp!(WORKING_DIR, ".susfs.json");
+    pub const SUSFS_CONFIG_LOCK_PATH: &str = concatcp!(WORKING_DIR, ".susfs.json.lock");
 
     #[derive(Serialize)]
     pub struct MountInfo {

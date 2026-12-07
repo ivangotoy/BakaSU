@@ -14,6 +14,13 @@ struct Config {
     paths: HashMap<String, u32>,
 }
 
+// two module scripts adding entries at once would both start from the same config and one entry
+// would be lost: every command that reads or writes the config holds this lock
+fn lock_config() -> Result<fs::File> {
+    crate::file_lock::lock_exclusive(Path::new(defs::UMOUNT_CONFIG_LOCK_PATH))
+        .context("Failed to lock the umount config")
+}
+
 // a config that does not parse is an error and is left as is: defaults written over it would drop every entry
 fn read_config() -> Result<Config> {
     ensure_config()?;
@@ -38,7 +45,10 @@ fn write_replace(content: &str) -> Result<()> {
 }
 
 pub fn load_umount_config() -> Result<()> {
-    let json_raw = read_config()?;
+    let json_raw = {
+        let _lock = lock_config()?;
+        read_config()?
+    };
     let mut count = 0;
 
     for (path, flags) in json_raw.paths {
@@ -54,6 +64,7 @@ pub fn load_umount_config() -> Result<()> {
 }
 
 pub fn list_umount() -> Result<()> {
+    let _lock = lock_config()?;
     // the manager reads this output: a config that does not parse lists as empty, as before
     let json_raw = match read_config() {
         Ok(config) => config,
@@ -77,12 +88,14 @@ pub fn list_umount() -> Result<()> {
 }
 
 pub fn add_umount(target_path: &str, flags: u32) -> Result<()> {
+    let _lock = lock_config()?;
     let mut json_raw = read_config()?;
     json_raw.paths.insert(target_path.to_string(), flags);
     write_config(&json_raw)
 }
 
 pub fn del_umount(target_path: &str) -> Result<()> {
+    let _lock = lock_config()?;
     let mut json_raw = read_config()?;
     if json_raw.paths.remove(target_path).is_some() {
         write_config(&json_raw)?;
@@ -91,6 +104,7 @@ pub fn del_umount(target_path: &str) -> Result<()> {
 }
 
 pub fn wipe_umount() -> Result<()> {
+    let _lock = lock_config()?;
     // clearing needs nothing from the old config, so it also replaces one that does not parse
     write_config(&Config::default())
 }

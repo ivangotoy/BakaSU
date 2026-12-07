@@ -187,6 +187,7 @@ pub fn run(command: ConfigCommand) -> Result<()> {
         // a config that does not parse is an error here too: a backup of defaults would empty it on restore
         ConfigCommand::ListAll | ConfigCommand::Backup => print_json(&read_existing()?),
         ConfigCommand::Restore { path } => {
+            let _lock = lock_config()?;
             let config = match path {
                 Some(path) => Config::read_from(path)?,
                 None => Config::default(),
@@ -252,7 +253,14 @@ fn read_existing() -> Result<Config> {
     }
 }
 
+// two concurrent changes would both start from the same config and one would be lost
+fn lock_config() -> Result<std::fs::File> {
+    crate::file_lock::lock_exclusive(std::path::Path::new(crate::defs::SUSFS_CONFIG_LOCK_PATH))
+        .context("Failed to lock the SUSFS config")
+}
+
 fn update_config(action: impl FnOnce(&mut Config) -> Result<()>) -> Result<()> {
+    let _lock = lock_config()?;
     // an existing config that does not parse is not replaced by defaults plus this change
     let mut config = read_existing()?;
     action(&mut config)?;

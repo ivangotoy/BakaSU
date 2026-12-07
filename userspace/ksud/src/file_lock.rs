@@ -91,4 +91,34 @@ mod tests {
         );
         assert!(!Path::new(&tmp).exists());
     }
+
+    // two module scripts add an entry to one config at once (read, change, write back): under the
+    // lock both entries are kept
+    #[test]
+    fn concurrent_config_writers_keep_both_entries_under_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join("ksu/.umount.lock");
+        let config = dir.path().join(".umount");
+        fs::write(&config, "").unwrap();
+        let add = |entry: &'static str| {
+            let (lock, config) = (lock.clone(), config.clone());
+            thread::spawn(move || {
+                let _lock = lock_exclusive(&lock).unwrap();
+                let mut paths: Vec<String> = fs::read_to_string(&config)
+                    .unwrap()
+                    .lines()
+                    .map(str::to_string)
+                    .collect();
+                thread::sleep(Duration::from_millis(50));
+                paths.push(entry.to_string());
+                paths.sort();
+                fs::write(&config, paths.join("\n")).unwrap();
+            })
+        };
+        let (a, b) = (add("/system/a"), add("/vendor/b"));
+        a.join().unwrap();
+        b.join().unwrap();
+
+        assert_eq!(fs::read_to_string(&config).unwrap(), "/system/a\n/vendor/b");
+    }
 }
