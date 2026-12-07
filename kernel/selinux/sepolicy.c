@@ -691,6 +691,9 @@ static bool add_filename_trans(struct policydb *db, const char *s, const char *t
         return false;
     if (ebitmap_set_bit(&trans->stypes, src->value - 1, 1))
         return false;
+    // db->len sizes every policy write buffer: grow it by the most one more source type can add
+    // (a new key and datum, or one old-format record), so the next policydb_write() still fits
+    db->len += 11 * sizeof(u32) + strlen(o);
     if (old_owner) {
         ebitmap_set_bit(&old_owner->stypes, src->value - 1, 0);
         return true;
@@ -735,6 +738,8 @@ static bool add_filename_trans(struct policydb *db, const char *s, const char *t
             kfree(trans);
             return false;
         }
+        // one more record (name length, name, stype, ttype, tclass, otype): keep db->len ahead of it
+        db->len += 5 * sizeof(u32) + strlen(o);
     } else {
         trans->otype = def->value;
     }
