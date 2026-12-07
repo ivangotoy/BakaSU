@@ -71,7 +71,7 @@ The `'exit'` event is emitted when the child process ends, with its exit code.
 
 - `err` `<Error>` The error.
 
-The `'error'` event is emitted after `'exit'` when the exit code is not 0; `err.exitCode` holds the code and `err.message` the stderr output.
+A non-zero exit code reaches the page only as `'exit'`: check `code` there, and read the error output from the `stderr` stream. The `'error'` events sent after a non-zero exit, or when the process cannot be started, do not reach a listener.
 
 ##### `stdout`
 
