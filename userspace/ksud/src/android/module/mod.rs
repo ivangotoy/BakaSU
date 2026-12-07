@@ -25,6 +25,7 @@ use crate::{
     },
     assets, banner, defs,
     defs::{MODULE_DIR, MODULE_UPDATE_DIR, UPDATE_FILE_NAME},
+    staged_update::SetAside,
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use const_format::concatcp;
@@ -839,7 +840,17 @@ fn install_module_to_system(zip: &str) -> Result<String> {
 
     // Prepare target directory
     println!("- Installing to {}", updated_dir.display());
-    ensure_clean_dir(&updated_dir)?;
+    // an earlier staged install of this module stays pending until this one succeeds
+    let earlier = SetAside::take(
+        &updated_dir,
+        &Path::new(defs::WORKING_DIR)
+            .join(".staged_update")
+            .join(module_id),
+    )
+    .with_context(|| format!("failed to set aside the staged install of {module_id}"))?;
+    ensure_clean_dir(&updated_dir).inspect_err(|_| {
+        earlier.restore();
+    })?;
     info!("target dir: {}", updated_dir.display());
 
     // installer.sh changes the live module dir before the install is known to succeed
@@ -849,7 +860,7 @@ fn install_module_to_system(zip: &str) -> Result<String> {
     println!("- Extracting module files");
     archive
         .extract(&updated_dir)
-        .inspect_err(|_| discard_staged_install(&updated_dir, module_id, &live))?;
+        .inspect_err(|_| discard_staged_install(&updated_dir, module_id, &live, &earlier))?;
     // Only installer.sh may request a hot install, not a file shipped in the zip
     std::fs::remove_file(updated_dir.join(defs::HOT_INSTALL_MARKER)).ok();
 
@@ -857,19 +868,20 @@ fn install_module_to_system(zip: &str) -> Result<String> {
     let module_system_dir = updated_dir.join("system");
     if module_system_dir.exists() {
         set_permissions(&module_system_dir, Permissions::from_mode(0o755))
-            .inspect_err(|_| discard_staged_install(&updated_dir, module_id, &live))?;
+            .inspect_err(|_| discard_staged_install(&updated_dir, module_id, &live, &earlier))?;
         restore_syscon(&module_system_dir)
-            .inspect_err(|_| discard_staged_install(&updated_dir, module_id, &live))?;
+            .inspect_err(|_| discard_staged_install(&updated_dir, module_id, &live, &earlier))?;
     }
 
     // Execute install script
     println!("- Running module installer");
     exec_install_script(zip, is_metamodule, module_id)
-        .inspect_err(|_| discard_staged_install(&updated_dir, module_id, &live))?;
+        .inspect_err(|_| discard_staged_install(&updated_dir, module_id, &live, &earlier))?;
 
     if let Some(request) = hot_install::take_request(&updated_dir)
         && hot_install::apply(module_id, is_metamodule, &request)
     {
+        earlier.discard();
         println!("- Module installed successfully, no reboot required!");
         info!("Module {module_id} installed successfully!");
         return Ok(module_id.to_owned());
@@ -894,8 +906,9 @@ fn install_module_to_system(zip: &str) -> Result<String> {
         }
         Ok(())
     };
-    finish().inspect_err(|_| discard_staged_install(&updated_dir, module_id, &live))?;
+    finish().inspect_err(|_| discard_staged_install(&updated_dir, module_id, &live, &earlier))?;
 
+    earlier.discard();
     println!("- Module installed successfully!");
     info!("Module {module_id} installed successfully!");
 
@@ -903,12 +916,21 @@ fn install_module_to_system(zip: &str) -> Result<String> {
 }
 
 /// A failed install must not leave a staged module: the next boot would move the partial
-/// modules_update/<id> over the installed module (handle_updated_modules). The update marker of an
-/// earlier staged install goes too, as ensure_clean_dir already removed that staging dir.
-fn discard_staged_install(updated_dir: &Path, module_id: &str, live: &LiveModuleState) {
+/// modules_update/<id> over the installed module (handle_updated_modules). An earlier staged
+/// install of the module, which live module.prop already describes, comes back with its marker.
+fn discard_staged_install(
+    updated_dir: &Path,
+    module_id: &str,
+    live: &LiveModuleState,
+    earlier: &SetAside,
+) {
     let _ = remove_dir_all(updated_dir);
-    let _ = std::fs::remove_file(Path::new(MODULE_DIR).join(module_id).join(UPDATE_FILE_NAME));
+    let update_marker = Path::new(MODULE_DIR).join(module_id).join(UPDATE_FILE_NAME);
+    let _ = std::fs::remove_file(&update_marker);
     live.restore(module_id);
+    if earlier.restore() {
+        let _ = ensure_file_exists(&update_marker);
+    }
 }
 
 /// What installer.sh may change in the live modules/<id> before ksud decides the install worked:
