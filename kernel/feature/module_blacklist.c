@@ -16,6 +16,8 @@
 static char *blacklist = NULL;
 static char *orig_blacklist = NULL;
 static char **kernel_module_blacklist = NULL;
+// the kernel's modules_disabled: once set, every load fails with -EPERM, not only blacklisted ones
+static int *kernel_modules_disabled = NULL;
 
 // workaround https://cs.android.com/android/platform/superproject/+/android-latest-release:system/core/libmodprobe/utils.cpp;l=73
 // userspace will throw error when ret != 0
@@ -26,9 +28,12 @@ static char **kernel_module_blacklist = NULL;
 // https://github.com/bytecodealliance/rustix/blob/1e2954a46ecffa6b30426ad7b1833b226530dcf4/src/backend/libc/system/syscalls.rs#L125
 // ksuinit using __NR_init_module, so we also need hook this syscall
 
-// only a caller allowed to load modules can get -EPERM from the blacklist; keep it for everyone else
+// only a caller allowed to load modules can get -EPERM from the blacklist; keep it for everyone else,
+// and for every caller once module loading is disabled
 static bool ksu_may_load_module(void)
 {
+    if (kernel_modules_disabled && READ_ONCE(*kernel_modules_disabled))
+        return false;
     return current_user_ns() == &init_user_ns && cap_raised(current_cred()->cap_effective, CAP_SYS_MODULE);
 }
 
@@ -97,6 +102,7 @@ void __init ksu_module_blacklist_init(const char *modules)
 
     *kernel_module_blacklist = blacklist;
     orig_blacklist = (char *)existing;
+    kernel_modules_disabled = (int *)find_kernel_symbol_exact("modules_disabled");
     pr_info("module_blacklist: blocked modules: %s\n", blacklist);
 
 #ifdef CONFIG_KSU_TRACEPOINT_HOOK
