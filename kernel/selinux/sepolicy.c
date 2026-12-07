@@ -432,19 +432,24 @@ static void add_xperm_rule_raw(struct policydb *db, struct type_datum *src, stru
         }
         int i;
         if (xperms.specified == AVTAB_XPERMS_IOCTLDRIVER) {
-            for (i = ioctl_driver(low); i <= ioctl_driver(high); ++i) {
-                if (invert)
-                    xperm_clear(i, xperms.perms.p);
-                else
-                    xperm_set(i, xperms.perms.p);
-            }
+            for (i = ioctl_driver(low); i <= ioctl_driver(high); ++i)
+                xperm_set(i, xperms.perms.p);
         } else {
-            for (i = ioctl_func(low); i <= ioctl_func(high); ++i) {
-                if (invert)
-                    xperm_clear(i, xperms.perms.p);
-                else
-                    xperm_set(i, xperms.perms.p);
-            }
+            for (i = ioctl_func(low); i <= ioctl_func(high); ++i)
+                xperm_set(i, xperms.perms.p);
+        }
+
+        if (invert) {
+            // Removing: clear the bits in an existing rule, never create one
+            node = avtab_search_node(&db->te_avtab, &key);
+            while (node && (node->datum.u.xperms->specified != xperms.specified ||
+                            node->datum.u.xperms->driver != xperms.driver))
+                node = avtab_search_node_next(node, key.specified);
+            if (!node)
+                return;
+            for (i = 0; i < ARRAY_SIZE(xperms.perms.p); i++)
+                node->datum.u.xperms->perms.p[i] &= ~xperms.perms.p[i];
+            return;
         }
 
         node = get_avtab_node(db, &key, &xperms);
