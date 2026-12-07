@@ -205,10 +205,14 @@ if [ "$SRC_SHA" != "$BASE_SHA" ]; then
 fi
 APK_SRC="$REL/manager.apk"
 cp "$OUT/manager.apk" "$APK_SRC"
+chmod 0644 "$APK_SRC"
 
 # version from the APK; signing certificate as the kernel reads it (first certificate of the
 # first APK signature scheme v2 signer, kernel/manager/apk_sign.c): DER size and sha256
-BADGING="$("$(build_tool aapt2)" dump badging "$APK_SRC" | sed -n 1p)"
+# the build user can write the SDK, so its aapt2 is build output too: it runs as the build user,
+# with an empty environment (no release token), and reads the APK through its stdin
+BADGING="$(setpriv --reuid="$BUILD_UID" --regid="$BUILD_UID" --clear-groups \
+    env -i "$(build_tool aapt2)" dump badging /dev/stdin < "$APK_SRC" | sed -n 1p)"
 VERSION_NAME="$(printf '%s' "$BADGING" | sed -n "s/.* versionName='\([^']*\)'.*/\1/p")"
 VC="$(printf '%s' "$BADGING" | sed -n "s/.* versionCode='\([0-9]*\)'.*/\1/p")"
 PKG="$(printf '%s' "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"

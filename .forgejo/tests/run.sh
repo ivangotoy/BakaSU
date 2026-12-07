@@ -82,8 +82,10 @@ printf '#!/bin/sh\nexit 0\n' > "$SDK/ndk/29.0.14206865/toolchains/llvm/prebuilt/
 for t in aapt2 apksigner zipalign; do printf '#!/bin/sh\necho "wrong build-tools" >&2; exit 1\n' > "$SDK/build-tools/9.0.0/$t"; done
 cat > "$BT/aapt2" <<'EOF'
 #!/bin/sh
-echo "package: name='com.example.manager' versionCode='35271' versionName='${FAKE_VERSION_NAME:-v4.2.0-rc3-ci5}' platformBuildVersionName='17'"
+echo "package: name='com.example.manager' versionCode='35271' versionName='$(cat "$(dirname "$0")/fake-version-name" 2>/dev/null || echo v4.2.0-rc3-ci5)' platformBuildVersionName='17'"
 EOF
+# release runs aapt2 from the build-writable SDK: it must never get the release token
+printf '[ -z "${RELEASE_TOKEN:-}" ] || echo "aapt2 got RELEASE_TOKEN" >> "%s/logs/aapt2-token"\n' "$W" >> "$BT/aapt2"
 printf '#!/bin/sh\n[ "$1 $2 $3 $4" = "-P 16 -f 4" ] && cp "$5" "$6"\n' > "$BT/zipalign"
 # apksigner sign: resolves --ks-pass/--key-pass (pass:/env:), refuses wrong values, copies in->out
 cat > "$BT/apksigner" <<EOF
@@ -277,6 +279,7 @@ rcase() {
     printf '%s\n%s\n' "$src" "$up" > "$d/src/.ci-out/src"
     cp "$apk" "$d/src/.ci-out/manager.apk"
     [ "$bundle" = - ] || cp "$bundle" "$d/src/.ci-out/merge.bundle"
+    rm -f "$BT/fake-version-name"
     [ -z "${PREP:-}" ] || ( cd "$d" && eval "$PREP" )
     : > "$W/logs/argv"
     ( cd "$d" && env RELEASE_TOKEN="$TOKEN" RUN_NUMBER=9 SERVER_URL="$SERVER" REPOSITORY="$REPOSITORY" BASE_SHA="$B" \
@@ -307,7 +310,7 @@ check "release: curl reads the token from a header file" 'grep -q "^curl .* -H @
 check "release: reads are retried, writes are not" \
     'grep -q "^curl .* --retry 3 -X GET " "$W/r/ok-merge/argv" && ! grep -qE "^curl .* --retry .* -X (POST|PATCH|DELETE) " "$W/r/ok-merge/argv"'
 
-rcase ok-nomerge "$B" "$U0" "$W/a1024.apk" - FAKE_VERSION_NAME='v4.2.0 beta/x'
+PREP='printf "v4.2.0 beta/x" > "$BT/fake-version-name"' rcase ok-nomerge "$B" "$U0" "$W/a1024.apk" -
 check "release: no-merge build publishes at BASE; 1024-byte cert accepted" 'ok ok-nomerge && main_is ok-nomerge "$B"'
 check "release: tag characters outside [A-Za-z0-9._-] become -" '[ "$(tagsha v4.2.0-beta-x-ci9)" = "$B" ]'
 
@@ -358,6 +361,9 @@ check "release: asset URL outside the forge refused, token header never sent the
 rcase repo-asset "$B" "$U0" "$W/a735.apk" - FAKE_ASSET_URL="$SERVER/owner/BakaSU/releases/download/v4.2.0-rc3-ci9/a7"
 check "release: asset URL in the repository download path of the forge accepted" 'ok repo-asset && said repo-asset "downloading back $SERVER/owner/"'
 for n in "$W"/r/*/; do n="$(basename "$n")"; check "release ($n): token never in argv or log" "notoken $n"; done
+check "release: aapt2 from the build-writable SDK never gets the release token" '[ ! -e "$W/logs/aapt2-token" ]'
+check "release: aapt2 runs as the build user" \
+    'grep -q "^setpriv --reuid=1000 --regid=1000 --clear-groups env -i .*/aapt2 dump badging /dev/stdin" "$W/r/ok-merge/argv"'
 
 echo "--- ksud installer.sh: module id of install_module"
 INST="$TREE/userspace/ksud/src/android/module/installer.sh"
