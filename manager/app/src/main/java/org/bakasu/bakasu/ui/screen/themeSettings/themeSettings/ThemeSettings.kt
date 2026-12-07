@@ -68,6 +68,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -156,7 +157,8 @@ fun ThemeSettingsScreen(
 
     // Image selection and cropping
     var pendingBackgroundImageUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingExternalCropOutputUri by remember { mutableStateOf<Uri?>(null) }
+    // saved: the crop app returns its result to a recreated activity (rotation, theme change, process death)
+    var pendingExternalCropOutputUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var showCropMethodDialog by remember { mutableStateOf(false) }
 
     val externalCropUnavailable = stringResource(R.string.background_external_crop_unavailable)
