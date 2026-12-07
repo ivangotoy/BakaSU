@@ -4,5 +4,5 @@ import org.bakasu.bakasu.data.flash.FlashRepository
 import org.bakasu.bakasu.domain.model.FlashOperation
 
 class ExecuteFlashOperationUseCase(private val repository: FlashRepository) {
-    operator fun invoke(operation: FlashOperation) = repository.execute(operation)
+    operator fun invoke(operation: FlashOperation, reattach: Boolean = false) = repository.execute(operation, reattach)
 }

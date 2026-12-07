@@ -7,13 +7,15 @@ import com.topjohnwu.superuser.io.SuFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -43,6 +45,10 @@ class FlashRepository(
     private var observationJob: Job? = null
     private var worker: HorizonKernelWorker? = null
     private val installEnvironmentMutex = Mutex()
+
+    private companion object {
+        const val FINISHED_RUNS_KEPT = 4
+    }
 
     fun startKernelFlash(uri: String, selectedSlot: String?, skipKsud: Boolean = false) {
         val current = mutableSession.value
@@ -108,15 +114,58 @@ class FlashRepository(
         }
     }
 
-    fun execute(operation: FlashOperation): Flow<FlashOperationUpdate> = callbackFlow {
-        val onStdout: (String) -> Unit = { trySend(FlashOperationUpdate.Output(it)) }
-        val onStderr: (String) -> Unit = { trySend(FlashOperationUpdate.ErrorOutput(it)) }
+    /**
+     * One run per operation. An execute while the same operation runs joins that run instead of
+     * starting it again (a Flash screen recreated by a configuration change, or a second route for the
+     * same zip), and every observer gets the whole output from the start. [reattach] is set by a screen
+     * that already started this operation: it also gets a run that finished while no screen observed
+     * it, and it never starts a new run (after process death the result is unknown: code -1).
+     */
+    fun execute(operation: FlashOperation, reattach: Boolean = false): Flow<FlashOperationUpdate> {
+        val run = synchronized(runLock) {
+            runningOperations[operation]
+                ?: finishedOperations[operation]?.takeIf { reattach }
+                ?: if (reattach) null else OperationRun().also { start(operation, it) }
+        } ?: return flowOf(FlashOperationUpdate.Completed(showReboot = false, code = -1))
+        return flow {
+            var sent = 0
+            emitAll(
+                run.state.transformWhile { state ->
+                    while (sent < state.updates.size) emit(state.updates[sent++])
+                    !state.done
+                },
+            )
+        }
+    }
+
+    private class OperationRun {
+        val state = MutableStateFlow(OperationRunState())
+    }
+
+    private data class OperationRunState(
+        val updates: List<FlashOperationUpdate> = emptyList(),
+        val done: Boolean = false,
+    )
+
+    private val runLock = Any()
+    private val runningOperations = HashMap<FlashOperation, OperationRun>()
+    private val finishedOperations = object : LinkedHashMap<FlashOperation, OperationRun>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<FlashOperation, OperationRun>?) = size > FINISHED_RUNS_KEPT
+    }
+
+    private fun start(operation: FlashOperation, run: OperationRun) {
+        runningOperations[operation] = run
+        val append: (FlashOperationUpdate) -> Unit = { update ->
+            run.state.update { if (it.done) it else it.copy(updates = it.updates + update) }
+        }
+        val onStdout: (String) -> Unit = { append(FlashOperationUpdate.Output(it)) }
+        val onStderr: (String) -> Unit = { append(FlashOperationUpdate.ErrorOutput(it)) }
         val onFinish: (Boolean, Int) -> Unit = { showReboot, code ->
-            trySend(FlashOperationUpdate.Completed(showReboot, code))
+            append(FlashOperationUpdate.Completed(showReboot, code))
         }
 
-        try {
-            withContext(Dispatchers.IO) {
+        applicationScope.launch(Dispatchers.IO) {
+            try {
                 when (operation) {
                     is FlashOperation.Boot -> ksuCliRepository.installBoot(
                         application,
@@ -152,14 +201,18 @@ class FlashRepository(
                         onStderr,
                     )
                 }
+            } catch (error: Throwable) {
+                append(FlashOperationUpdate.ErrorOutput(error.message.orEmpty()))
+                append(FlashOperationUpdate.Completed(showReboot = false, code = -1))
+            } finally {
+                synchronized(runLock) {
+                    runningOperations.remove(operation)
+                    finishedOperations.remove(operation)
+                    finishedOperations[operation] = run
+                }
+                run.state.update { it.copy(done = true) }
             }
-        } catch (error: Throwable) {
-            trySend(FlashOperationUpdate.ErrorOutput(error.message.orEmpty()))
-            trySend(FlashOperationUpdate.Completed(showReboot = false, code = -1))
-        } finally {
-            close()
         }
-        awaitClose()
     }
 
     suspend fun moduleNeedsMount(uri: String): Boolean = withContext(Dispatchers.IO) {

@@ -197,8 +197,11 @@ fun FlashScreen(flashIt: FlashIt) {
         scrollBehavior.state.heightOffset = scrollBehavior.state.heightOffsetLimit
     }
 
-    // 重置状态
+    // 重置状态 (first composition of this entry only: a recreated screen keeps its restored state)
+    var stateInitialized by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(flashIt) {
+        if (stateInitialized) return@LaunchedEffect
+        stateInitialized = true
         when (flashIt) {
             is FlashIt.FlashModules -> {
                 if (flashIt.currentIndex == 0) {
@@ -226,11 +229,15 @@ fun FlashScreen(flashIt: FlashIt) {
     // 处理更新模块安装
     LaunchedEffect(flashIt) {
         if (flashIt !is FlashIt.FlashModuleUpdate) return@LaunchedEffect
-        if (hasUpdateExecuted || hasUpdateCompleted || text.isNotEmpty()) {
-            return@LaunchedEffect
-        }
+        if (hasUpdateCompleted) return@LaunchedEffect
 
+        // started before a recreation: attach to that run, which replays its output from the start
+        val reattach = hasUpdateExecuted
         hasUpdateExecuted = true
+        if (reattach) {
+            text = ""
+            logContent.setLength(0)
+        }
 
         withContext(Dispatchers.IO) {
             flashViewModel.dispatch(FlashUiAction.SetStatus(FlashingStatus.FLASHING))
@@ -241,7 +248,7 @@ fun FlashScreen(flashIt: FlashIt) {
                 logContent.append(text).append("\n")
             }
 
-            flashModuleUpdate(executeFlashOperation, flashIt.uri, onFinish = { showReboot, code ->
+            flashModuleUpdate(executeFlashOperation, flashIt.uri, reattach, onFinish = { showReboot, code ->
                 if (code != 0) {
                     text += "$errorCodeString $code.\n$checkLogString\n"
                     flashViewModel.dispatch(FlashUiAction.SetStatus(FlashingStatus.FAILED))
@@ -299,13 +306,17 @@ fun FlashScreen(flashIt: FlashIt) {
     // 安装但排除更新模块
     LaunchedEffect(flashIt, flashEnabled) {
         if (flashIt is FlashIt.FlashModuleUpdate) return@LaunchedEffect
-        if (hasExecuted || hasFlashCompleted || text.isNotEmpty()) {
-            return@LaunchedEffect
-        }
+        if (hasFlashCompleted) return@LaunchedEffect
 
         if (needJailbreakWarning && !flashEnabled) return@LaunchedEffect
 
+        // started before a recreation: attach to that run, which replays its output from the start
+        val reattach = hasExecuted
         hasExecuted = true
+        if (reattach) {
+            text = ""
+            logContent.setLength(0)
+        }
         var currentModuleName = ""
 
         withContext(Dispatchers.IO) {
@@ -332,7 +343,7 @@ fun FlashScreen(flashIt: FlashIt) {
                 }
             }
 
-            flashIt(executeFlashOperation, flashIt, onFinish = { showReboot, code ->
+            flashIt(executeFlashOperation, flashIt, reattach, onFinish = { showReboot, code ->
                 if (code != 0) {
                     text += "$errorCodeString $code.\n$checkLogString\n"
                     flashViewModel.dispatch(FlashUiAction.SetStatus(FlashingStatus.FAILED))
@@ -758,11 +769,12 @@ sealed class FlashIt : Parcelable {
 private suspend fun flashModuleUpdate(
     execute: ExecuteFlashOperationUseCase,
     uri: String,
+    reattach: Boolean,
     onFinish: (Boolean, Int) -> Unit,
     onStdout: (String) -> Unit,
     onStderr: (String) -> Unit,
 ) {
-    execute(FlashOperation.Module(uri)).collect { update ->
+    execute(FlashOperation.Module(uri), reattach).collect { update ->
         when (update) {
             is FlashOperationUpdate.Output -> onStdout(update.line)
             is FlashOperationUpdate.ErrorOutput -> onStderr(update.line)
@@ -774,6 +786,7 @@ private suspend fun flashModuleUpdate(
 private suspend fun flashIt(
     execute: ExecuteFlashOperationUseCase,
     flashIt: FlashIt,
+    reattach: Boolean,
     onFinish: (Boolean, Int) -> Unit,
     onStdout: (String) -> Unit,
     onStderr: (String) -> Unit,
@@ -811,7 +824,7 @@ private suspend fun flashIt(
         FlashIt.FlashUninstall -> FlashOperation.Uninstall
     }
 
-    execute(operation).collect { update ->
+    execute(operation, reattach).collect { update ->
         when (update) {
             is FlashOperationUpdate.Output -> onStdout(update.line)
             is FlashOperationUpdate.ErrorOutput -> onStderr(update.line)
