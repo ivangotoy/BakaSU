@@ -17,6 +17,8 @@ import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -376,15 +378,7 @@ class DownloadService : Service() {
 
             body.byteStream().use { source ->
                 FileOutputStream(target).use { output ->
-                    val buffer = ByteArray(8 * 1024)
-                    var copied = 0L
-                    while (true) {
-                        // a cancelled download stops here instead of completing
-                        currentCoroutineContext().ensureActive()
-                        val read = source.read(buffer)
-                        if (read == -1) break
-                        output.write(buffer, 0, read)
-                        copied += read
+                    copyDownload(source, output) { copied ->
                         if (total > 0L) {
                             reportProgress(
                                 id,
@@ -393,7 +387,6 @@ class DownloadService : Service() {
                             )
                         }
                     }
-                    output.flush()
                 }
             }
         }
@@ -581,6 +574,22 @@ class DownloadService : Service() {
 internal fun launcherActivityName(mainActivityState: Int): String {
     if (mainActivityState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED) return MainActivityAlias::class.java.name
     return MainActivity::class.java.name
+}
+
+// a cancelled download stops here instead of completing, also when the cancel lands during the last read
+internal suspend fun copyDownload(source: InputStream, output: OutputStream, onCopied: (Long) -> Unit) {
+    val buffer = ByteArray(8 * 1024)
+    var copied = 0L
+    while (true) {
+        currentCoroutineContext().ensureActive()
+        val read = source.read(buffer)
+        if (read == -1) break
+        output.write(buffer, 0, read)
+        copied += read
+        onCopied(copied)
+    }
+    output.flush()
+    currentCoroutineContext().ensureActive()
 }
 
 // Claim a free name in [directory] by creating the file: a download of the same name started at the
