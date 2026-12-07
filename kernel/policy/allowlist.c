@@ -493,7 +493,7 @@ static int replace_allow_list(struct file *tmp)
     if (old_dentry->d_parent != dir.dentry)
         goto out_unlock;
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 15, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 16, 0)
     struct qstr name = QSTR_INIT(KERNEL_SU_ALLOWLIST_NAME, sizeof(KERNEL_SU_ALLOWLIST_NAME) - 1);
     new_dentry = lookup_noperm(&name, dir.dentry);
 #else
@@ -503,11 +503,21 @@ static int replace_allow_list(struct file *tmp)
     if (IS_ERR(new_dentry))
         goto out_unlock;
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
     struct renamedata rd = {
         .mnt_idmap = mnt_idmap(dir.mnt),
         .old_parent = dir.dentry,
         .old_dentry = old_dentry,
+        .new_parent = dir.dentry,
+        .new_dentry = new_dentry,
+    };
+    err = vfs_rename(&rd);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0)
+    struct renamedata rd = {
+        .old_mnt_idmap = mnt_idmap(dir.mnt),
+        .old_parent = dir.dentry,
+        .old_dentry = old_dentry,
+        .new_mnt_idmap = mnt_idmap(dir.mnt),
         .new_parent = dir.dentry,
         .new_dentry = new_dentry,
     };
