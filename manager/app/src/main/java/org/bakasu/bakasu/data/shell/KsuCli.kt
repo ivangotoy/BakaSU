@@ -737,7 +737,7 @@ class KsuCliRepository(context: Context) {
     fun addKernelUmountPath(path: String, flags: Int): Boolean {
         val shell = getRootShell()
         val flagsArg = if (flags >= 0) "--flags $flags" else ""
-        val cmd = "${getKsuDaemonPath()} kernel umount add $path $flagsArg"
+        val cmd = "${getKsuDaemonPath()} kernel umount add ${shellQuote(path)} $flagsArg"
         val result = ShellUtils.fastCmdResult(shell, cmd)
         Log.i(TAG, "add umount path $path result: $result")
         return result
@@ -745,7 +745,7 @@ class KsuCliRepository(context: Context) {
 
     fun removeKernelUmountPath(path: String): Boolean {
         val shell = getRootShell()
-        val cmd = "${getKsuDaemonPath()} kernel umount del $path"
+        val cmd = "${getKsuDaemonPath()} kernel umount del ${shellQuote(path)}"
         val result = ShellUtils.fastCmdResult(shell, cmd)
         Log.i(TAG, "remove umount path $path result: $result")
         return result
@@ -765,7 +765,7 @@ class KsuCliRepository(context: Context) {
     fun addUmountConfigUmountPath(path: String, flags: Int): Boolean {
         val shell = getRootShell()
         val flagsArg = if (flags >= 0) "--flags $flags" else ""
-        val cmd = "${getKsuDaemonPath()} umount-config add $path $flagsArg"
+        val cmd = "${getKsuDaemonPath()} umount-config add ${shellQuote(path)} $flagsArg"
         val result = ShellUtils.fastCmdResult(shell, cmd)
         Log.i(TAG, "add umount path $path result: $result")
         return result
@@ -773,7 +773,7 @@ class KsuCliRepository(context: Context) {
 
     fun removeUmountConfigUmountPath(path: String): Boolean {
         val shell = getRootShell()
-        val cmd = "${getKsuDaemonPath()} umount-config del $path"
+        val cmd = "${getKsuDaemonPath()} umount-config del ${shellQuote(path)}"
         val result = ShellUtils.fastCmdResult(shell, cmd)
         Log.i(TAG, "remove umount path $path result: $result")
         return result
