@@ -387,7 +387,8 @@ pub fn exec_stage_script(stage: &str, wait: ScriptWait) -> Result<()> {
 
         // one module's script failing to start must not skip the other modules' scripts
         if let Err(e) = exec_script(&script_path, wait) {
-            warn!("Failed to exec {}: {e}", script_path.display());
+            // the error already names the script
+            warn!("{e}");
         }
         Ok(())
     })?;
@@ -412,7 +413,8 @@ pub fn exec_common_scripts(dir: &str, wait: ScriptWait) -> Result<()> {
         }
 
         if let Err(e) = exec_script(&path, wait) {
-            warn!("Failed to exec {}: {e}", path.display());
+            // the error already names the script
+            warn!("{e}");
         }
     }
 
