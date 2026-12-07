@@ -1301,7 +1301,9 @@ pub fn get_managed_features() -> Result<HashMap<String, Vec<String>>> {
                     // one name per feature ("manage.4" is selinux_hide), so name checks match
                     let name = crate::feature_id::parse_feature_id(feature_name)
                         .map_or_else(|_| feature_name.to_string(), |id| id.name().to_string());
-                    feature_list.push(name);
+                    if !feature_list.contains(&name) {
+                        feature_list.push(name);
+                    }
                 }
             }
         }
