@@ -216,14 +216,18 @@ pub fn run(port: u16, package_name: &String, allow_shell: bool) -> Result<()> {
         info!("stderr: {}", String::from_utf8_lossy(&stderr));
     }
 
-    // the post-magica child restores the adb props; when it did not start, do it here
+    // the post-magica child restores the adb props; when it failed or did not start, do it here
     match post_magica_status(&String::from_utf8_lossy(&stdout)) {
         Some(0) => Ok(()),
         // the connection may drop when the child restarts adbd: its status is then unknown
         None if shell.is_err() => Ok(()),
-        status => {
+        Some(status) => {
             restore_adb_props();
-            bail!("late-load --post-magica did not start (exit status {status:?})")
+            bail!("late-load --post-magica failed (exit status {status})")
+        }
+        None => {
+            restore_adb_props();
+            bail!("late-load --post-magica did not start")
         }
     }
 }
