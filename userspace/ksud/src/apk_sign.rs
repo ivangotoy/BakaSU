@@ -59,6 +59,7 @@ pub fn get_apk_signature(apk: &str) -> Result<(u32, String)> {
     ensure!(size_of_block == size8, "not a signed apk");
 
     let mut v2_signing: Option<(u32, String)> = None;
+    let mut v2_signing_blocks = 0;
     let mut v3_signing_exist = false;
     let mut v3_1_signing_exist = false;
 
@@ -81,6 +82,7 @@ pub fn get_apk_signature(apk: &str) -> Result<(u32, String)> {
 
         let id = u32::from_le_bytes(id);
         if id == 0x7109_871a_u32 {
+            v2_signing_blocks += 1;
             v2_signing = Some(calc_cert_sha256(&mut f, &mut size4, pair_len)?);
         } else if id == 0xf053_68c0_u32 {
             // v3 signature scheme
@@ -88,6 +90,9 @@ pub fn get_apk_signature(apk: &str) -> Result<(u32, String)> {
         } else if id == 0x1b93_ad61_u32 {
             // v3.1 signature scheme: credits to vvb2060
             v3_1_signing_exist = true;
+        } else if id != 0x4272_6577_u32 {
+            // any block but v2 and the APK verity padding: the kernel rejects it (kernel/manager/apk_sign.c)
+            return Err(anyhow::anyhow!("Unexpected signature block id: {id:#010x}"));
         }
 
         f.seek(SeekFrom::Start(pair_end))?;
@@ -97,7 +102,48 @@ pub fn get_apk_signature(apk: &str) -> Result<(u32, String)> {
         return Err(anyhow::anyhow!("Unexpected v3 signature found!"));
     }
 
-    v2_signing.ok_or_else(|| anyhow::anyhow!("No signature found!"))
+    // the kernel takes exactly one v2 block and no v1 signature (kernel/manager/apk_sign.c)
+    ensure!(
+        v2_signing_blocks <= 1,
+        "Unexpected v2 signature count: {v2_signing_blocks}"
+    );
+    let sign = v2_signing.ok_or_else(|| anyhow::anyhow!("No signature found!"))?;
+    ensure!(
+        !has_v1_signature_file(&mut f)?,
+        "Unexpected v1 signature scheme found!"
+    );
+    Ok(sign)
+}
+
+/// META-INF/MANIFEST.MF among the leading local file headers, as the kernel's check walks them
+fn has_v1_signature_file(f: &mut std::fs::File) -> Result<bool> {
+    const MANIFEST: &[u8] = b"META-INF/MANIFEST.MF";
+    let mut pos = 0u64;
+    loop {
+        let mut header = [0u8; 30];
+        f.seek(SeekFrom::Start(pos))?;
+        if f.read_exact(&mut header).is_err() {
+            return Ok(false);
+        }
+        if u32::from_le_bytes([header[0], header[1], header[2], header[3]]) != 0x0403_4b50 {
+            return Ok(false);
+        }
+        let compressed_size = u64::from(u32::from_le_bytes([
+            header[18], header[19], header[20], header[21],
+        ]));
+        let name_len = u64::from(u16::from_le_bytes([header[26], header[27]]));
+        let extra_len = u64::from(u16::from_le_bytes([header[28], header[29]]));
+        if name_len == MANIFEST.len() as u64 {
+            let mut name = [0u8; 20];
+            if f.read_exact(&mut name).is_err() {
+                return Ok(false);
+            }
+            if name == MANIFEST {
+                return Ok(true);
+            }
+        }
+        pos += 30 + name_len + extra_len + compressed_size;
+    }
 }
 
 fn calc_cert_sha256(
@@ -143,6 +189,16 @@ mod tests {
     /// central directory and an end of central directory record pointing at `cd_offset`
     /// (default: the real one).
     fn apk(cert: &[u8], pair_len: Option<u64>, cd_offset: Option<u32>) -> tempfile::NamedTempFile {
+        let value = v2_value(cert);
+        let len = 4 + value.len() as u64;
+        let mut pairs = pair_len.unwrap_or(len).to_le_bytes().to_vec();
+        pairs.extend(0x7109_871a_u32.to_le_bytes());
+        pairs.extend(value);
+        build(&[], &pairs, cd_offset)
+    }
+
+    /// The value of a v2 signing block pair with one signer holding `cert`.
+    fn v2_value(cert: &[u8]) -> Vec<u8> {
         let digests = lp(&lp(&[0u8; 8]));
         let mut signed_data = digests;
         signed_data.extend(lp(&lp(cert)));
@@ -150,13 +206,23 @@ mod tests {
         let mut signer = lp(&signed_data);
         signer.extend(lp(&[]));
         signer.extend(lp(&[]));
-        let value = lp(&lp(&signer));
-        let len = 4 + value.len() as u64;
-        let mut pairs = pair_len.unwrap_or(len).to_le_bytes().to_vec();
-        pairs.extend(0x7109_871a_u32.to_le_bytes());
-        pairs.extend(value);
+        lp(&lp(&signer))
+    }
+
+    /// One signing block pair: its length, `id` and `value`.
+    fn pair(id: u32, value: &[u8]) -> Vec<u8> {
+        let mut v = (4 + value.len() as u64).to_le_bytes().to_vec();
+        v.extend(id.to_le_bytes());
+        v.extend(value);
+        v
+    }
+
+    /// `prefix` (local file entries), a signing block of `pairs`, an empty central directory and
+    /// an end of central directory record pointing at `cd_offset` (default: the real one).
+    fn build(prefix: &[u8], pairs: &[u8], cd_offset: Option<u32>) -> tempfile::NamedTempFile {
         let block_size = (pairs.len() + 8 + 16) as u64;
-        let mut data = block_size.to_le_bytes().to_vec();
+        let mut data = prefix.to_vec();
+        data.extend(block_size.to_le_bytes());
         data.extend(pairs);
         data.extend(block_size.to_le_bytes());
         data.extend(b"APK Sig Block 42");
@@ -196,5 +262,43 @@ mod tests {
     #[test]
     fn rejects_central_directory_offset_inside_the_header() {
         assert!(sign_of(&apk(&[1u8; 16], None, Some(4))).is_err());
+    }
+
+    // the kernel takes only v2 and APK verity padding blocks, one v2 block and no v1 signature
+    // (kernel/manager/apk_sign.c): an APK it rejects is not given a signature
+
+    #[test]
+    fn accepts_verity_padding_next_to_v2() {
+        let cert = vec![1u8; 16];
+        let mut pairs = pair(0x7109_871a, &v2_value(&cert));
+        pairs.extend(pair(0x4272_6577, &[0u8; 8]));
+        let (size, hash) = sign_of(&build(&[], &pairs, None)).unwrap();
+        assert_eq!((size, hash), (16, sha256::digest(&cert)));
+    }
+
+    #[test]
+    fn rejects_an_unknown_signing_block() {
+        let mut pairs = pair(0x7109_871a, &v2_value(&[1u8; 16]));
+        pairs.extend(pair(0x1234_5678, &[0u8; 8]));
+        assert!(sign_of(&build(&[], &pairs, None)).is_err());
+    }
+
+    #[test]
+    fn rejects_two_v2_blocks() {
+        let mut pairs = pair(0x7109_871a, &v2_value(&[1u8; 16]));
+        pairs.extend(pair(0x7109_871a, &v2_value(&[2u8; 16])));
+        assert!(sign_of(&build(&[], &pairs, None)).is_err());
+    }
+
+    #[test]
+    fn rejects_a_v1_signed_apk() {
+        let name = b"META-INF/MANIFEST.MF";
+        let mut entry = 0x0403_4b50_u32.to_le_bytes().to_vec();
+        entry.extend([0u8; 22]);
+        entry.extend(u16::try_from(name.len()).unwrap().to_le_bytes());
+        entry.extend([0u8; 2]);
+        entry.extend(name);
+        let pairs = pair(0x7109_871a, &v2_value(&[1u8; 16]));
+        assert!(sign_of(&build(&entry, &pairs, None)).is_err());
     }
 }
