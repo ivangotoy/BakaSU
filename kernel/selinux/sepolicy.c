@@ -760,6 +760,16 @@ static bool add_genfscon(struct policydb *db, const char *fs_name, const char *p
 #define ksu_kvrealloc(p, new_size, old_size) ksu_compat_kvrealloc(p, old_size, new_size, GFP_KERNEL)
 #endif
 
+#ifdef KSU_SUPPORT_ADD_TYPE
+// db->len sizes every policy write buffer: grow it by the most a new type adds to the written policy,
+// its type entry (4 u32 + name), its own attribute map (ebitmap: 3 u32 header + one 64-bit chunk with
+// its u32 start) and one chunk in the types map of each role
+static void ksu_grow_len_for_type(struct policydb *db, const char *type_name)
+{
+    db->len += 10 * sizeof(u32) + strlen(type_name) + (size_t)db->p_roles.nprim * 3 * sizeof(u32);
+}
+#endif
+
 static bool add_type(struct policydb *db, const char *type_name, bool attr)
 {
 #ifdef KSU_SUPPORT_ADD_TYPE
@@ -850,6 +860,7 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
 #ifdef CONFIG_KSU_SUSFS
     susfs_add_sus_type(type_name, type->value);
 #endif // #ifdef CONFIG_KSU_SUSFS
+    ksu_grow_len_for_type(db, type_name);
     return true;
 
 err_free:
@@ -907,6 +918,7 @@ err_free:
         ebitmap_set_bit(&db->role_val_to_struct[i]->types, value - 1, 1);
     }
 
+    ksu_grow_len_for_type(db, type_name);
     return true;
 #else
     // flex_array is not extensible, we need to create a new bigger one instead
@@ -1007,6 +1019,7 @@ err_free:
     for (i = 0; i < db->p_roles.nprim; ++i) {
         ebitmap_set_bit(&db->role_val_to_struct[i]->types, value - 1, 1);
     }
+    ksu_grow_len_for_type(db, type_name);
     return true;
 #endif
 
@@ -1063,6 +1076,8 @@ static void add_typeattribute_raw(struct policydb *db, struct type_datum *type, 
     struct ebitmap *sattr = flex_array_get(db->type_attr_map_array, type->value - 1);
 #endif
     ebitmap_set_bit(sattr, attr->value - 1, 1);
+    // a set bit can add one 64-bit chunk (u32 start + u64 map) to a written ebitmap: keep db->len ahead
+    db->len += 3 * sizeof(u32);
 
     struct hashtab_node *node;
     struct constraint_node *n;
@@ -1074,6 +1089,7 @@ static void add_typeattribute_raw(struct policydb *db, struct type_datum *type, 
             for (e = n->expr; e; e = e->next) {
                 if (e->expr_type == CEXPR_NAMES && ebitmap_get_bit(&e->type_names->types, attr->value - 1)) {
                     ebitmap_set_bit(&e->names, type->value - 1, 1);
+                    db->len += 3 * sizeof(u32);
                 }
             }
         }
