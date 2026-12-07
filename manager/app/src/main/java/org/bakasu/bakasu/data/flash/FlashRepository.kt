@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.bakasu.bakasu.R
 import org.bakasu.bakasu.data.file.ModuleFileRepository
 import org.bakasu.bakasu.data.shell.KsuCliRepository
 import org.bakasu.bakasu.domain.model.FlashOperation
@@ -50,9 +51,25 @@ class FlashRepository(
         const val FINISHED_RUNS_KEPT = 4
     }
 
-    fun startKernelFlash(uri: String, selectedSlot: String?, skipKsud: Boolean = false) {
+    /**
+     * A new kernel flash screen joins a running flash of the same zip and slot, and otherwise flashes
+     * it again. [reattach] is set by a screen that already started this flash before a recreation: it
+     * shows that run, running or finished, and never flashes again; when that run is not known any
+     * more (process death) it gets an error instead of a new flash.
+     */
+    fun startKernelFlash(uri: String, selectedSlot: String?, skipKsud: Boolean = false, reattach: Boolean = false) {
         val current = mutableSession.value
-        if (current.requestUri == uri && current.selectedSlot == selectedSlot && worker != null) return
+        val sameRequest = current.requestUri == uri && current.selectedSlot == selectedSlot && worker != null
+        if (sameRequest && (reattach || worker?.isAlive == true)) return
+        if (reattach) {
+            observationJob?.cancel()
+            mutableSession.value = KernelFlashSession(
+                requestUri = uri,
+                selectedSlot = selectedSlot,
+                progress = FlashProgress(error = application.resources.getString(R.string.horizon_unknown_error)),
+            )
+            return
+        }
         workerState.reset()
         mutableSession.value = KernelFlashSession(
             requestUri = uri,

@@ -3,6 +3,7 @@ package org.bakasu.bakasu.data.flash
 import android.app.Application
 import android.content.ContentResolver
 import android.content.pm.ApplicationInfo
+import android.content.res.Resources
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
@@ -23,6 +24,9 @@ import org.bakasu.bakasu.domain.model.FlashOperation
 import org.bakasu.bakasu.domain.model.FlashOperationUpdate
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,6 +52,11 @@ class FlashRepositoryTest {
         override fun getFilesDir(): File = dir
 
         override fun getApplicationInfo() = ApplicationInfo().apply { nativeLibraryDir = dir.path }
+
+        @Suppress("DEPRECATION")
+        override fun getResources(): Resources = object : Resources(null, null, null) {
+            override fun getString(id: Int) = "unknown error"
+        }
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val repository = FlashRepository(
@@ -57,6 +66,14 @@ class FlashRepositoryTest {
         KsuCliRepository(application),
     )
     private val module = FlashOperation.Module("content://example.com/module.zip")
+    private val kernelZip = "content://example.com/kernel.zip"
+
+    // the kernel flash worker thread ends at once on the JVM (its first string resource is null here,
+    // before any shell); wait until it ended and the session shows its last state
+    private fun awaitKernelFlashEnded() {
+        while (Thread.getAllStackTraces().keys.any { it is HorizonKernelWorker && it.isAlive }) Thread.sleep(10)
+        while (!repository.kernelFlashSession.value.progress.isFlashing) Thread.sleep(10)
+    }
 
     @After
     fun tearDown() {
@@ -82,6 +99,19 @@ class FlashRepositoryTest {
         assertTrue(firstUpdates.last() is FlashOperationUpdate.Completed)
     }
 
+    // flashing the same zip to the same slot again (a retry after a failure) must flash, not show
+    // the old run
+    @Test(timeout = 30_000)
+    fun kernelFlashOfTheSameZipRunsAgainAfterTheRunEnded() {
+        repository.startKernelFlash(kernelZip, "_a")
+        awaitKernelFlashEnded()
+        val ended = repository.kernelFlashSession.value
+
+        repository.startKernelFlash(kernelZip, "_a")
+
+        assertNotSame(ended, repository.kernelFlashSession.value)
+    }
+
     // the screen was recreated after the run ended unobserved: it gets that run's output and result,
     // and the install does not run again
     @Test(timeout = 30_000)
@@ -102,6 +132,29 @@ class FlashRepositoryTest {
             repository.execute(module, reattach = true).toList(),
         )
         assertEquals(0, opened.get())
+    }
+
+    // a kernel flash screen recreated after its flash ended shows that run and does not flash again
+    @Test(timeout = 30_000)
+    fun reattachToAnEndedKernelFlashDoesNotFlashAgain() {
+        repository.startKernelFlash(kernelZip, "_a")
+        awaitKernelFlashEnded()
+        val ended = repository.kernelFlashSession.value
+
+        repository.startKernelFlash(kernelZip, "_a", reattach = true)
+
+        assertSame(ended, repository.kernelFlashSession.value)
+    }
+
+    // after process death the restored screen must not start a kernel flash by itself
+    @Test(timeout = 30_000)
+    fun reattachWithoutAKnownKernelFlashFailsClosed() {
+        repository.startKernelFlash(kernelZip, "_a", reattach = true)
+
+        val session = repository.kernelFlashSession.value
+        assertEquals("unknown error", session.progress.error)
+        assertFalse(session.progress.isFlashing)
+        assertFalse(Thread.getAllStackTraces().keys.any { it is HorizonKernelWorker })
     }
 
     // a new start of an operation that already finished runs it again

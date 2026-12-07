@@ -10,7 +10,10 @@ import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -64,9 +67,12 @@ fun KernelFlashScreen(
         }
     }
 
-    // 开始刷写
+    // 开始刷写 (after a recreation: show the flash this screen started, never flash again)
+    var started by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(kernelUri, selectedSlot, skipKsud) {
-        viewModel.dispatch(KernelFlashUiAction.Start(kernelUri, selectedSlot, skipKsud))
+        val reattach = started
+        started = true
+        viewModel.dispatch(KernelFlashUiAction.Start(kernelUri, selectedSlot, skipKsud, reattach))
     }
 
     LaunchedEffect(flashState.isCompleted, uiState.autoExit) {
