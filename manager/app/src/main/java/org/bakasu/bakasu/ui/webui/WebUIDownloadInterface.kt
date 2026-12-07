@@ -207,7 +207,7 @@ class WebUIDownloadInterface(private val state: WebUIState) {
     }
 
     /**
-     * Persist [content] into the public Downloads collection and return the publishable uri.
+     * Persist what [open] reads into the public Downloads collection and return the publishable uri.
      * A failed write removes what it created: no pending MediaStore entry or partial file stays.
      */
     private fun publishToDownloads(
