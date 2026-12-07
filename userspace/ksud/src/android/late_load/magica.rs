@@ -105,7 +105,9 @@ fn enable_adb_root(port: u16) -> Result<()> {
             ("setprop", &["ctl.restart", "adbd"]),
         ],
         "Executing",
-    )?;
+    )
+    // ro.debuggable and ro.adb.secure are set: do not leave them so
+    .inspect_err(|_| restore_adb_props())?;
 
     Ok(())
 }
@@ -184,7 +186,9 @@ pub fn run(port: u16, package_name: &String, allow_shell: bool) -> Result<()> {
 
     let mut device = connect_to_device(port).inspect_err(|_| restore_adb_props())?;
 
-    let self_path = std::env::current_exe().context("Failed to get self exe path")?;
+    let self_path = std::env::current_exe()
+        .context("Failed to get self exe path")
+        .inspect_err(|_| restore_adb_props())?;
 
     // Execute late-load with --post-magica via adb shell.
     // The late-load process has full root + su domain and will:
