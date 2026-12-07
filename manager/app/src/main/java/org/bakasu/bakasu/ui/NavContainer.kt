@@ -79,6 +79,7 @@ import org.bakasu.bakasu.di.applicationScopeQualifier
 import org.bakasu.bakasu.domain.model.CatalogModule
 import org.bakasu.bakasu.domain.model.ModuleReleaseAsset
 import org.bakasu.bakasu.domain.usecase.ExtractModuleIdUseCase
+import org.bakasu.bakasu.ui.activity.PendingPermissionRequest
 import org.bakasu.bakasu.ui.activity.PermissionRequestInterface
 import org.bakasu.bakasu.ui.animation.predictiveback.installerNavTransition
 import org.bakasu.bakasu.ui.component.LocalRepositoryModuleInstall
@@ -208,11 +209,11 @@ fun NavContainer(
 
     lateinit var permissionRequestHandler: ManagedActivityResultLauncher<Array<String>, Map<String, @JvmSuppressWildcards Boolean>>
 
+    // the request's callback survives an activity recreation during the permission dialog
+    val pendingPermission = koinInject<PendingPermissionRequest>()
     val permissionRequestInterface = remember(activity, context) {
         object : PermissionRequestInterface {
             private val mutex = Mutex()
-            private var currentCallback: ((Map<String, @JvmSuppressWildcards Boolean>) -> Unit)? =
-                null
 
             override fun requestPermission(
                 permission: String,
@@ -227,7 +228,7 @@ fun NavContainer(
                 activity.lifecycleScope.launch {
                     mutex.withLock {
                         suspendCancellableCoroutine { continuation ->
-                            currentCallback = { result ->
+                            pendingPermission.start { result ->
                                 callback(result.any { it.value })
                                 continuation.resume(Unit) { _, _, _ -> }
                             }
@@ -267,7 +268,7 @@ fun NavContainer(
                 activity.lifecycleScope.launch {
                     mutex.withLock {
                         suspendCancellableCoroutine { continuation ->
-                            currentCallback = { result ->
+                            pendingPermission.start { result ->
                                 val finalResult = permissions.associateWith { perm ->
                                     result[perm] ?: true
                                 }
@@ -298,7 +299,7 @@ fun NavContainer(
                 }
             }
 
-            fun onPermissionRequestCallback(result: Map<String, @JvmSuppressWildcards Boolean>) = currentCallback?.invoke(result)
+            fun onPermissionRequestCallback(result: Map<String, @JvmSuppressWildcards Boolean>) = pendingPermission.finish(result)
         }
     }
 

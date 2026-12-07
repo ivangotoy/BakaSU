@@ -170,6 +170,7 @@ import org.bakasu.bakasu.domain.usecase.UpdateAppearanceUseCase
 import org.bakasu.bakasu.domain.usecase.UpdateCachedModuleEnabledUseCase
 import org.bakasu.bakasu.domain.usecase.UpdatePlatformSettingUseCase
 import org.bakasu.bakasu.domain.usecase.ValidateSepolicyUseCase
+import org.bakasu.bakasu.ui.activity.PendingPermissionRequest
 import org.bakasu.bakasu.ui.activity.util.ThemeUtils
 import org.bakasu.bakasu.ui.component.ZipFileDetector
 import org.bakasu.bakasu.ui.navigation.PendingNavigation
@@ -312,6 +313,7 @@ val repositoryModule = module {
     singleOf(::BackgroundManager)
     singleOf(::ThemeUtils)
     singleOf(::PendingNavigation)
+    singleOf(::PendingPermissionRequest)
     singleOf(::LocaleHelper)
     singleOf(::LocaleRepository)
     singleOf(::SettingsPlatformRepository)
