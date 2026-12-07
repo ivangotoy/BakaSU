@@ -116,9 +116,9 @@ fn wrap_tty(fd: c_int) {
 pub fn root_shell() -> Result<()> {
     // The kernel has already applied the selected root profile.
 
-    // A su-session driver fd deliberately survives the exec into ksud. Claim
-    // it before handling any arguments and restore FD_CLOEXEC so it cannot
-    // leak into the target shell, including when fd wrapping is disabled.
+    // The kernel installs a su-session driver fd into ksud after the exec, with
+    // O_CLOEXEC set (kernel/supercall/supercall.c ksu_install_su_fd), so it does
+    // not leak into the target shell. Claim it before handling any arguments.
     ksucalls::claim_inherited_driver_fd().context("claim inherited KernelSU driver fd")?;
 
     let env_args: Vec<String> = env::args().collect();
