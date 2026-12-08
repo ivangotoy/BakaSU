@@ -228,6 +228,15 @@ M4="$(sed -n 1p "$W/b4/.ci-out/src" 2>/dev/null)"
 check "build-user run directly without an identity: neutral merge identity, never the built commit's" \
     '[ "$b4" = 0 ] && [ "$(git -C "$W/b4" log -1 --format="%an <%ae>|%cn <%ce>" "$M4" 2>/dev/null)" = "manager-ci <manager-ci@localhost>|manager-ci <manager-ci@localhost>" ]'
 
+echo "--- build-user mode: rustup-init download into an empty rust home"
+git clone -q "$W/origin.git" "$W/b5"
+printf '#!/bin/sh\necho ran > "%s/logs/rustup-init-ran"\n' "$W" > "$W/rustup-init.other"
+buser "$W/b5" CI_RUST_HOME="$W/rust-empty" FAKE_RUSTUP_INIT="$W/rustup-init.other" > "$W/logs/b5" 2>&1
+b5=$?
+check "build-user: rustup-init with another sha256 refused, never run, not left behind" \
+    '[ "$b5" != 0 ] && grep -q "rustup-init 1.29.3 sha256 differs from the pinned one" "$W/logs/b5" \
+     && [ ! -e "$W/logs/rustup-init-ran" ] && [ ! -e "$W/rust-empty/rustup-init" ]'
+
 echo "--- build-user mode (upstream already merged; failures)"
 git clone -q "$W/origin.git" "$W/b3"
 ( cd "$W/b3" && git fetch -q "$W/upstream.git" main && git merge -q --no-edit FETCH_HEAD ) > /dev/null 2>&1

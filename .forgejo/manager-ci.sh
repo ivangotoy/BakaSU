@@ -20,6 +20,8 @@ MODE="${1:?mode}"; WORK="$(cd "${2:?workdir}" && pwd)"
 UPSTREAM_URL=https://github.com/Baka-SU/BakaSU.git
 UPSTREAM_BRANCH=main
 RUSTUP_VERSION=1.29.3
+# sha256 of rustup-init $RUSTUP_VERSION x86_64-unknown-linux-gnu (static.rust-lang.org/.../rustup-init.sha256)
+RUSTUP_INIT_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 RUST_TOOLCHAIN=nightly-2026-11-15
 KSUD_TARGET=aarch64-linux-android
 ABI=arm64-v8a
@@ -78,6 +80,9 @@ if [ "$MODE" = build-user ]; then
         mkdir -p "$RUST_HOME"
         curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 30 --max-time 600 -o "$RUST_HOME/rustup-init" \
             "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/x86_64-unknown-linux-gnu/rustup-init"
+        # the toolchain it installs stays in the shared cache for later builds: run only the pinned bytes
+        [ "$(sha "$RUST_HOME/rustup-init")" = "$RUSTUP_INIT_SHA256" ] \
+            || { rm -f "$RUST_HOME/rustup-init"; die "rustup-init $RUSTUP_VERSION sha256 differs from the pinned one"; }
         chmod +x "$RUST_HOME/rustup-init"
         "$RUST_HOME/rustup-init" -y -q --no-modify-path --profile minimal --default-toolchain none
         rm -f "$RUST_HOME/rustup-init"

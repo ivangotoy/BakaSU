@@ -7,7 +7,8 @@ State: releases.json, tags.json, assets/<id>. Fault injection (environment):
   FAKE_FAIL="<METHOD> <path suffix>"        fail that request before it is applied
   FAKE_LOSE_REPLY="<METHOD> <path suffix>"  apply that request, then fail as if the reply was lost
   FAKE_CORRUPT_DOWNLOAD=1                   attachment downloads return other bytes
-  FAKE_ASSET_URL=<url>                      browser_download_url to report"""
+  FAKE_ASSET_URL=<url>                      browser_download_url to report
+  FAKE_RUSTUP_INIT=<file>                   bytes served for a static.rust-lang.org download"""
 import json
 import os
 import re
@@ -15,6 +16,7 @@ import sys
 
 forge = os.environ["FAKE_FORGE"]
 argv = sys.argv[1:]
+os.makedirs(forge, exist_ok=True)
 with open(os.path.join(forge, "argv.log"), "a") as f:
     f.write(json.dumps(argv) + "\n")
 
@@ -55,6 +57,9 @@ while i < len(argv):
     i += 1
 
 server = os.environ["FAKE_SERVER_URL"]
+if (url or "").startswith("https://static.rust-lang.org/"):  # rustup-init download: $FAKE_RUSTUP_INIT bytes
+    open(out, "wb").write(open(os.environ["FAKE_RUSTUP_INIT"], "rb").read())
+    sys.exit(0)
 auth = None
 for h in headers:
     if h.startswith("@"):
