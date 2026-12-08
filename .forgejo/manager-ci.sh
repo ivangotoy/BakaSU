@@ -4,14 +4,16 @@
 #   manager-ci.sh build <workdir>       root in the job container: hands the tree to an
 #                                       unprivileged user with a scrubbed environment and runs
 #                                       build-user as that user
-#   manager-ci.sh build-user <workdir>  unprivileged: merge upstream main, build ksud (arm64),
-#                                       build the release APK with Gradle, repack it with ksud and
-#                                       sign it with the fork key -> $OUT/manager.apk
+#   manager-ci.sh build-user <workdir>  unprivileged: refuse when upstream main has commits that are
+#                                       not in the built commit, build ksud (arm64), build the
+#                                       release APK with Gradle, repack it with ksud and sign it with
+#                                       the fork key -> $OUT/manager.apk
 #   manager-ci.sh release <workdir>     forge token: draft release -> upload -> download back and
-#                                       compare sha256 -> push the merge to main -> publish
+#                                       compare sha256 -> publish
 #
 # Only arm64-v8a is built and released (ksud for one target, no LKM, no ksuinit: for kernels
-# with KernelSU built in). The release step runs this script as fetched from the dispatched
+# with KernelSU built in). Upstream is merged and reviewed in main before a release, never by
+# the release itself. The release step runs this script as fetched from the dispatched
 # commit, never the copy in the build workspace. A failure before publish deletes the draft.
 set -euo pipefail
 export GIT_HTTP_LOW_SPEED_LIMIT="${GIT_HTTP_LOW_SPEED_LIMIT:-1024}" GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-60}"
@@ -49,26 +51,18 @@ if [ "$MODE" = build-user ]; then
     rm -rf "$OUT"; mkdir -p "$OUT"
     printf '.ci-out/\n.ci-home/\n/target/\n/dist/\n' >> .git/info/exclude
     git checkout -q -B main "$BASE_SHA"
-    # the upstream merge carries the identity the release is configured with (build mode requires
-    # it); a direct build-user run without one gets a neutral identity, never one of a commit
-    GIT_AUTHOR_NAME="${MERGE_AUTHOR_NAME:-manager-ci}" GIT_AUTHOR_EMAIL="${MERGE_AUTHOR_EMAIL:-manager-ci@localhost}"
-    export GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 
     # upstream main and upstream's tags (versionName is `git describe --tags`; the clone has no
     # fork tags, so a fork release tag never becomes the next versionName)
-    log "merging $UPSTREAM_URL $UPSTREAM_BRANCH"
+    log "checking $UPSTREAM_URL $UPSTREAM_BRANCH"
     git fetch -q --no-tags "$UPSTREAM_URL" "+refs/heads/$UPSTREAM_BRANCH:refs/ci/upstream" "+refs/tags/*:refs/tags/*"
     UP_SHA="$(git rev-parse refs/ci/upstream)"
     # fork release tags (<version>-ciN) must never become the next versionName
     git tag -l '*-ci[0-9]*' | xargs -r git tag -d >/dev/null
-    if git merge-base --is-ancestor "$UP_SHA" HEAD; then
-        log "upstream $UP_SHA already merged"
-    else
-        git merge -q --no-ff --no-edit -m "Merge Baka-SU/BakaSU $UPSTREAM_BRANCH ${UP_SHA:0:12}" "$UP_SHA" \
-            || die "merge conflict with upstream $UP_SHA: resolve by hand"
-    fi
-    SRC_SHA="$(git rev-parse HEAD)"
-    [ "$SRC_SHA" = "$BASE_SHA" ] || git bundle create -q "$OUT/merge.bundle" "$BASE_SHA..main"
+    # upstream code is shipped only after it was merged and reviewed in main: no merge here
+    git merge-base --is-ancestor "$UP_SHA" HEAD \
+        || die "upstream has new commits: merge and review them in main first (upstream $UPSTREAM_BRANCH $UP_SHA)"
+    SRC_SHA="$BASE_SHA"
     printf '%s\n%s\n' "$SRC_SHA" "$UP_SHA" > "$OUT/src"
 
     # Rust: pinned rustup + nightly in a mounted cache dir, never in the image
@@ -128,15 +122,6 @@ fi
 
 if [ "$MODE" = build ]; then
     : "${BASE_SHA:?}"
-    # author and committer of the release-time upstream merge, from the repository's Actions
-    # variables: no fallback, the release stops when they are missing
-    # a name of spaces only, or with a newline or other control character, is no identity
-    name="${MERGE_AUTHOR_NAME:-}"
-    [[ -n "${name//[[:space:]]/}" && ! "$name" =~ [[:cntrl:]] ]] \
-        || die "MERGE_AUTHOR_NAME is not set or not a plain name"
-    [[ "${MERGE_AUTHOR_EMAIL:-}" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]+$ ]] \
-        || die "MERGE_AUTHOR_EMAIL is not set or not a plain e-mail address"
-    export MERGE_AUTHOR_NAME MERGE_AUTHOR_EMAIL
     cd "$WORK"
     mkdir -p "$WORK/.ci-home"
     chown -R "$BUILD_UID:$BUILD_UID" "$WORK"
@@ -144,7 +129,7 @@ if [ "$MODE" = build ]; then
     # The build user gets exactly the variables below (the signing secrets by environment, never
     # argv: apksigner reads the passwords as env: references, .forgejo/repack-sign.py):
     # un-export everything else, and let env(1) drop what bash cannot.
-    (   keep=" PATH JAVA_HOME SIGN_KEYSTORE_B64 SIGN_KEY_ALIAS SIGN_STORE_PASSWORD SIGN_KEY_PASSWORD BASE_SHA MERGE_AUTHOR_NAME MERGE_AUTHOR_EMAIL GIT_HTTP_LOW_SPEED_LIMIT GIT_HTTP_LOW_SPEED_TIME "
+    (   keep=" PATH JAVA_HOME SIGN_KEYSTORE_B64 SIGN_KEY_ALIAS SIGN_STORE_PASSWORD SIGN_KEY_PASSWORD BASE_SHA GIT_HTTP_LOW_SPEED_LIMIT GIT_HTTP_LOW_SPEED_TIME "
         drop=()
         for v in $(compgen -e); do
             case "$keep" in *" $v "*) ;; *) export -n "${v?}" 2>/dev/null || drop+=(-u "$v") ;; esac
@@ -198,16 +183,10 @@ regular "$OUT/src"; regular "$OUT/manager.apk"
 { read -r SRC_SHA; read -r UP_SHA; } < "$OUT/src"
 [[ "$SRC_SHA" =~ ^[0-9a-f]{40}$ ]] || die "bad source sha"
 [[ "$UP_SHA" =~ ^[0-9a-f]{40}$ ]] || die "bad upstream sha"
+[ "$SRC_SHA" = "$BASE_SHA" ] || die "built sha $SRC_SHA is not the dispatched $BASE_SHA"
 git fetch -q --no-tags "$UPSTREAM_URL" "$UPSTREAM_BRANCH"
 git merge-base --is-ancestor "$UP_SHA" FETCH_HEAD || die "$UP_SHA is not on upstream $UPSTREAM_BRANCH"
-if [ "$SRC_SHA" != "$BASE_SHA" ]; then
-    regular "$OUT/merge.bundle"
-    git fetch -q "$OUT/merge.bundle" "main:refs/ci/merge"
-    [ "$(git rev-parse refs/ci/merge)" = "$SRC_SHA" ] || die "bundle tip differs from the built sha"
-    # exactly two parents, in this order: a third parent would put foreign history on main
-    [ "$(git rev-list --parents -n 1 "$SRC_SHA")" = "$SRC_SHA $BASE_SHA $UP_SHA" ] || die "merge parents differ"
-    [ "$(git merge-tree --write-tree "$BASE_SHA" "$UP_SHA")" = "$(git rev-parse "$SRC_SHA^{tree}")" ] || die "merge tree differs"
-fi
+git merge-base --is-ancestor "$UP_SHA" "$BASE_SHA" || die "upstream $UP_SHA is not in the dispatched commit"
 APK_SRC="$REL/manager.apk"
 cp "$OUT/manager.apk" "$APK_SRC"
 chmod 0644 "$APK_SRC"
@@ -267,11 +246,7 @@ log "downloading back $ASSET_URL"
 curl -sSL --connect-timeout 30 --max-time 600 --fail-with-body -H "@$AUTH_H" -o "$REL/back.apk" "$ASSET_URL"
 [ "$(sha "$REL/back.apk")" = "$APK_SHA" ] || die "downloaded asset sha256 differs"
 
-# push the merge (fast-forward only), publish at the built commit
-if [ "$SRC_SHA" != "$BASE_SHA" ]; then
-    log "pushing merge $SRC_SHA"
-    git_auth push -q origin "$SRC_SHA:refs/heads/main" || die "push of the merge failed (main moved?)"
-fi
+# publish at the built commit
 REQ="$(python3 -I -c 'import json,sys;print(json.dumps({"draft":False,"target_commitish":sys.argv[1]}))' "$SRC_SHA")"
 api PATCH "/releases/$RELEASE_ID" -H 'Content-Type: application/json' -d "$REQ" >/dev/null
 PUBLISHED=1

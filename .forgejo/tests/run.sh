@@ -150,11 +150,11 @@ git clone -q "$W/origin.git" "$W/b1"
 printf '#!/usr/bin/env bash\ncat /proc/$$/environ > "%s/logs/build-env"\n' "$W" > "$W/b1/.forgejo/manager-ci.sh"
 : > "$W/logs/argv"
 env "odd-name=1" CANARY_TOKEN="$(printf 'canary-%s' 7)" BASE_SHA="$B" SIGN_KEYSTORE_B64=a SIGN_KEY_ALIAS=b \
-    SIGN_STORE_PASSWORD="$STORE_PW" SIGN_KEY_PASSWORD="$KEY_PW" MERGE_AUTHOR_NAME="Example User" MERGE_AUTHOR_EMAIL=user@example.org \
+    SIGN_STORE_PASSWORD="$STORE_PW" SIGN_KEY_PASSWORD="$KEY_PW" \
     bash "$CI" build "$W/b1" > "$W/logs/b1" 2>&1
 b1=$?
 names="$(tr '\0' '\n' < "$W/logs/build-env" 2>/dev/null | cut -d= -f1 | sort | tr '\n' ' ')"
-allowed=" ANDROID_HOME ANDROID_SDK_ROOT BASE_SHA GIT_HTTP_LOW_SPEED_LIMIT GIT_HTTP_LOW_SPEED_TIME GRADLE_USER_HOME HOME JAVA_HOME LANG MERGE_AUTHOR_EMAIL MERGE_AUTHOR_NAME OLDPWD PATH PWD SHLVL SIGN_KEYSTORE_B64 SIGN_KEY_ALIAS SIGN_KEY_PASSWORD SIGN_STORE_PASSWORD _ "
+allowed=" ANDROID_HOME ANDROID_SDK_ROOT BASE_SHA GIT_HTTP_LOW_SPEED_LIMIT GIT_HTTP_LOW_SPEED_TIME GRADLE_USER_HOME HOME JAVA_HOME LANG OLDPWD PATH PWD SHLVL SIGN_KEYSTORE_B64 SIGN_KEY_ALIAS SIGN_KEY_PASSWORD SIGN_STORE_PASSWORD _ "
 only_allowed() { local n; for n in $names; do case "$allowed" in *" $n "*) ;; *) echo "unexpected variable $n"; return 1 ;; esac; done; }
 check "build: exits 0" '[ "$b1" = 0 ]'
 check "build: only the allowed variables reach build-user (canary dropped)" 'only_allowed && [ -n "$names" ]'
@@ -162,30 +162,6 @@ all_present() { local n; for n in "$@"; do case " $names" in *" $n "*) ;; *) ret
 check "build: signing settings and BASE_SHA reach build-user" \
     'all_present SIGN_KEYSTORE_B64 SIGN_KEY_ALIAS SIGN_STORE_PASSWORD SIGN_KEY_PASSWORD BASE_SHA'
 check "build: non-identifier variable dropped" 'case "$names" in *odd-name*) false ;; esac'
-check "build: merge identity = the configured MERGE_AUTHOR_NAME / MERGE_AUTHOR_EMAIL" \
-    'tr "\0" "\n" < "$W/logs/build-env" | grep -qx "MERGE_AUTHOR_NAME=Example User" \
-     && tr "\0" "\n" < "$W/logs/build-env" | grep -qx "MERGE_AUTHOR_EMAIL=user@example.org"'
-# idcase <name> <email> <expected message>: build mode refuses, names the variable, never echoes a value
-idcase() {
-    env BASE_SHA="$B" SIGN_KEYSTORE_B64=a SIGN_KEY_ALIAS=b SIGN_STORE_PASSWORD=c SIGN_KEY_PASSWORD=d \
-        MERGE_AUTHOR_NAME="$1" MERGE_AUTHOR_EMAIL="$2" GITHUB_ACTOR=actor-login bash "$CI" build "$W/b1" > "$W/logs/b1-id" 2>&1
-    b1i=$? id_name="$1" id_email="$2" id_msg="$3"
-    check "build: merge identity '$1' / '$2' refused" \
-        '[ "$b1i" != 0 ] && grep -q "$id_msg" "$W/logs/b1-id" && { [ -z "$id_email" ] || ! grep -qF -- "$id_email" "$W/logs/b1-id"; } \
-         && { [ -z "${id_name//[[:space:]]/}" ] || ! grep -qF -- "$id_name" "$W/logs/b1-id"; }'
-}
-idcase "" user@example.org "MERGE_AUTHOR_NAME is not set or not a plain name"
-idcase "   " user@example.org "MERGE_AUTHOR_NAME is not set or not a plain name"
-idcase "$(printf 'Example\nUser')" user@example.org "MERGE_AUTHOR_NAME is not set or not a plain name"
-idcase "$(printf 'Example\tUser')" user@example.org "MERGE_AUTHOR_NAME is not set or not a plain name"
-env -u MERGE_AUTHOR_NAME BASE_SHA="$B" SIGN_KEYSTORE_B64=a SIGN_KEY_ALIAS=b SIGN_STORE_PASSWORD=c SIGN_KEY_PASSWORD=d \
-    MERGE_AUTHOR_EMAIL=user@example.org bash "$CI" build "$W/b1" > "$W/logs/b1-unset" 2>&1
-b1u=$?
-check "build: unset MERGE_AUTHOR_NAME refused by name" \
-    '[ "$b1u" != 0 ] && grep -q "MERGE_AUTHOR_NAME is not set or not a plain name" "$W/logs/b1-unset"'
-idcase "Example User" "" "MERGE_AUTHOR_EMAIL is not set or not a plain e-mail address"
-idcase "Example User" "user at example.org" "MERGE_AUTHOR_EMAIL is not set or not a plain e-mail address"
-idcase "Example User" "Example <user@example.org>" "MERGE_AUTHOR_EMAIL is not set or not a plain e-mail address"
 check "build: HOME is the workspace .ci-home" 'tr "\0" "\n" < "$W/logs/build-env" | grep -qx "HOME=$W/b1/.ci-home"'
 check "build: build-user runs as uid 1000, its processes are killed after" \
     'grep -q -- "--reuid=1000 --regid=1000 --clear-groups bash" "$W/logs/argv" && grep -q -- "--reuid=1000 --regid=1000 --clear-groups kill -9 -1" "$W/logs/argv"'
@@ -196,40 +172,39 @@ buser() { # buser <workdir> [VAR=value ...]: build-user with fixture settings
         SIGN_KEY_ALIAS=fixture SIGN_STORE_PASSWORD="$STORE_PW" SIGN_KEY_PASSWORD="$KEY_PW" CI_RUST_HOME="$W/rust" \
         ANDROID_HOME="$SDK" GRADLE_USER_HOME="$W/gradle" "$@" bash "$CI" build-user "$d" )
 }
-echo "--- build-user mode (upstream ahead: merge)"
+echo "--- build-user mode (upstream ahead: refused)"
 git clone -q "$W/origin.git" "$W/b2"
-git -C "$W/b2" tag v4.2.0-rc3-ci4
 : > "$W/logs/argv"
-buser "$W/b2" MERGE_AUTHOR_NAME="Example User" MERGE_AUTHOR_EMAIL=user@example.org > "$W/logs/b2" 2>&1
+buser "$W/b2" > "$W/logs/b2" 2>&1
 b2=$?
-O="$W/b2/.ci-out"
-M2="$(sed -n 1p "$O/src" 2>/dev/null)"
-check "build-user: exits 0" '[ "$b2" = 0 ]'
+check "build-user: upstream commits not in the built commit refused before any build, nothing merged" \
+    '[ "$b2" != 0 ] && grep -q "upstream has new commits: merge and review them in main first" "$W/logs/b2" \
+     && [ "$(git -C "$W/b2" rev-parse HEAD)" = "$B" ] && [ ! -e "$W/b2/.ci-out/manager.apk" ] \
+     && ! grep -qE "^(cargo|gradlew|rustup) " "$W/logs/argv"'
+
+echo "--- build-user mode (upstream already merged)"
+git clone -q "$W/origin.git" "$W/b3"
+( cd "$W/b3" && git fetch -q "$W/upstream.git" main && git merge -q --no-edit FETCH_HEAD ) > /dev/null 2>&1
+B3="$(git -C "$W/b3" rev-parse HEAD)"
+git -C "$W/b3" tag v4.2.0-rc3-ci4
+: > "$W/logs/argv"
+buser "$W/b3" > "$W/logs/b3" 2>&1
+b3=$?
+O="$W/b3/.ci-out"
+check "build-user: exits 0, src = BASE and the upstream sha" \
+    '[ "$b3" = 0 ] && [ "$(sed -n 1p "$O/src")" = "$B3" ] && [ "$(sed -n 2p "$O/src")" = "$U1" ] && [ ! -e "$O/merge.bundle" ]'
 check "build-user: manager.apk written" '[ -f "$O/manager.apk" ]'
-check "build-user: src = merge of BASE and upstream" '[ "$(git -C "$W/b2" rev-parse "$M2^1" "$M2^2" 2>/dev/null | tr "\n" " ")" = "$B $U1 " ]'
-check "build-user: merge author and committer = the configured identity, not the author of the built commit" \
-    '[ "$(git -C "$W/b2" log -1 --format="%an <%ae>|%cn <%ce>" "$M2" 2>/dev/null)" = "Example User <user@example.org>|Example User <user@example.org>" ]'
-check "build-user: src line 2 = upstream sha" '[ "$(sed -n 2p "$O/src" 2>/dev/null)" = "$U1" ]'
-check "build-user: merge.bundle holds the merge as main" \
-    'git -C "$W/b2" bundle list-heads "$O/merge.bundle" 2>/dev/null | grep -qx "$M2 refs/heads/main"'
-check "build-user: fork -ciN tags dropped, upstream tags kept" '[ "$(git -C "$W/b2" tag -l | tr "\n" " ")" = "v4.2.0-rc3 " ]'
+check "build-user: fork -ciN tags dropped, upstream tags kept" '[ "$(git -C "$W/b3" tag -l | tr "\n" " ")" = "v4.2.0-rc3 " ]'
 check "build-user: only the arm64-v8a APK is repacked" \
-    '[ "$(find "$W/b2/manager/app/build/outputs/apk/release" -name "*.apk" | wc -l)" = 1 ]'
+    '[ "$(find "$W/b3/manager/app/build/outputs/apk/release" -name "*.apk" | wc -l)" = 1 ]'
 check "build-user: signing key file removed" '[ ! -e "$HOME/fork-key.p12" ]'
 check "build-user: apksigner sign ran (stub checks the passwords)" 'grep -q "^apksigner sign" "$W/logs/argv"'
 check "build-user: signing passwords never in argv" '! grep -qF -e "$STORE_PW" -e "$KEY_PW" "$W/logs/argv"'
 check "build-user: signing secrets not in the Gradle environment" '[ -f "$W/logs/gradle-env" ] && ! grep -q "^SIGN_" "$W/logs/gradle-env"'
 check "build-user: signing secrets not in the cargo environment" '[ -f "$W/logs/cargo-env" ] && ! grep -q "^SIGN_" "$W/logs/cargo-env"'
 
-git clone -q "$W/origin.git" "$W/b4"
-buser "$W/b4" > "$W/logs/b4" 2>&1
-b4=$?
-M4="$(sed -n 1p "$W/b4/.ci-out/src" 2>/dev/null)"
-check "build-user run directly without an identity: neutral merge identity, never the built commit's" \
-    '[ "$b4" = 0 ] && [ "$(git -C "$W/b4" log -1 --format="%an <%ae>|%cn <%ce>" "$M4" 2>/dev/null)" = "manager-ci <manager-ci@localhost>|manager-ci <manager-ci@localhost>" ]'
-
 echo "--- build-user mode: rustup-init download into an empty rust home"
-git clone -q "$W/origin.git" "$W/b5"
+git clone -q "$W/b3" "$W/b5"
 printf '#!/bin/sh\necho ran > "%s/logs/rustup-init-ran"\n' "$W" > "$W/rustup-init.other"
 buser "$W/b5" CI_RUST_HOME="$W/rust-empty" FAKE_RUSTUP_INIT="$W/rustup-init.other" > "$W/logs/b5" 2>&1
 b5=$?
@@ -237,14 +212,7 @@ check "build-user: rustup-init with another sha256 refused, never run, not left 
     '[ "$b5" != 0 ] && grep -q "rustup-init 1.29.3 sha256 differs from the pinned one" "$W/logs/b5" \
      && [ ! -e "$W/logs/rustup-init-ran" ] && [ ! -e "$W/rust-empty/rustup-init" ]'
 
-echo "--- build-user mode (upstream already merged; failures)"
-git clone -q "$W/origin.git" "$W/b3"
-( cd "$W/b3" && git fetch -q "$W/upstream.git" main && git merge -q --no-edit FETCH_HEAD ) > /dev/null 2>&1
-B3="$(git -C "$W/b3" rev-parse HEAD)"
-buser "$W/b3" > "$W/logs/b3" 2>&1
-b3=$?
-check "build-user (merged): exits 0, src = BASE, no bundle" \
-    '[ "$b3" = 0 ] && [ "$(sed -n 1p "$W/b3/.ci-out/src")" = "$B3" ] && [ ! -e "$W/b3/.ci-out/merge.bundle" ]'
+echo "--- build-user mode: failures"
 buser "$W/b3" SIGN_KEY_PASSWORD="$(true)" > "$W/logs/b3-nosign" 2>&1
 b3n=$?
 check "build-user: missing signing setting refused by name" '[ "$b3n" != 0 ] && grep -q "SIGN_KEY_PASSWORD is not set" "$W/logs/b3-nosign"'
@@ -260,34 +228,19 @@ rm -f "$W/b3/repack-config.json"
 check "build-user: signing refused when apksigner would not get env: password references" \
     '[ "$b3c" != 0 ] && grep -q "did not get both passwords as env: references" "$W/logs/b3-config"'
 
-# release fixtures: a merge M of B and U1 (and broken variants) as bundles of B..main
-git clone -q "$W/origin.git" "$W/m"
-git -C "$W/m" fetch -q "$W/upstream.git" main
-mk_merge() { # mk_merge <name> <parent>...: prints the merge sha, writes $W/<name>.bundle
-    local n="$1" tree p args=(); shift
-    tree="$(git -C "$W/m" merge-tree --write-tree "$B" "$U1")" || return 1
-    [ "$n" != badtree ] || tree="$(git -C "$W/m" rev-parse "$B^{tree}")"
-    for p in "$@"; do args+=(-p "$p"); done
-    c="$(git -C "$W/m" commit-tree "$tree" "${args[@]}" -m "merge $n")" || return 1
-    git -C "$W/m" branch -q -f "x-$n" "$c" && git -C "$W/m" update-ref refs/heads/main "$c" 2>/dev/null \
-        || git -C "$W/m" checkout -q --detach && git -C "$W/m" update-ref refs/heads/main "$c"
-    git -C "$W/m" bundle create -q "$W/$n.bundle" "$B..main" 2>/dev/null && echo "$c"
-}
-git -C "$W/m" checkout -q --detach
+# release fixtures: X is a commit that is not on upstream main
+git clone -q "$W/upstream.git" "$W/m"
 X="$(git -C "$W/m" commit-tree "$(git -C "$W/m" rev-parse "$U0^{tree}")" -p "$U0" -m extra)"
-M="$(mk_merge good "$B" "$U1")"; MSWAP="$(mk_merge swapped "$U1" "$B")"
-MOCT="$(mk_merge octopus "$B" "$U1" "$X")"; MTREE="$(mk_merge badtree "$B" "$U1")"
 mkapk "$W/a735.apk" 735 v2 > "$W/a735.want"; mkapk "$W/a1024.apk" 1024 v2 > /dev/null; mkapk "$W/a1025.apk" 1025 v2 > /dev/null
 
-# rcase <name> <src-sha> <up-sha> <apk> <bundle|-> [VAR=value ...]: one release run on a fresh forge
+# rcase <name> <src-sha> <up-sha> <apk> [VAR=value ...]: one release run on a fresh forge
 # and origin; PREP (environment) is evaluated in the case dir before the run
 rcase() {
-    local n="$1" src="$2" up="$3" apk="$4" bundle="$5"; shift 5
+    local n="$1" src="$2" up="$3" apk="$4"; shift 4
     local d="$W/r/$n"
     mkdir -p "$d/src/.ci-out"; rm -rf "$W/forge"; mkdir -p "$W/forge"; fresh_origin
     printf '%s\n%s\n' "$src" "$up" > "$d/src/.ci-out/src"
     cp "$apk" "$d/src/.ci-out/manager.apk"
-    [ "$bundle" = - ] || cp "$bundle" "$d/src/.ci-out/merge.bundle"
     rm -f "$BT/fake-version-name"
     [ -z "${PREP:-}" ] || ( cd "$d" && eval "$PREP" )
     : > "$W/logs/argv"
@@ -307,72 +260,68 @@ tagsha() { python3 -I -c 'import json,sys,os;p=sys.argv[1]+"/tags.json";print(js
 notoken() { ! grep -qF -- "$TOKEN" "$W/r/$1/argv" "$W/r/$1/log"; }
 
 echo "--- release mode"
-rcase ok-merge "$M" "$U1" "$W/a735.apk" "$W/good.bundle"
-check "release: merge build publishes" 'ok ok-merge'
-check "release: tag = versionName without -ciN + -ci<run>, at the merge" '[ "$(tagsha v4.2.0-rc3-ci9)" = "$M" ]'
+rcase ok "$B" "$U0" "$W/a735.apk"
+check "release: build of the dispatched commit publishes" 'ok ok'
+check "release: tag = versionName without -ciN + -ci<run>, at the dispatched commit" '[ "$(tagsha v4.2.0-rc3-ci9)" = "$B" ]'
 check "release: published (not draft) with the APK asset" \
     '[ "$(rel draft)" = False ] && [ "$(rel asset)" = BakaSU-v4.2.0-rc3-ci9-arm64-v8a.apk ]'
-check "release: merge pushed to main" 'main_is ok-merge "$M"'
+check "release: main unchanged (the release pushes nothing)" 'main_is ok "$B" && ! grep -q "^git push" "$W/r/ok/argv"'
 read -r csize csha < "$W/a735.want"
 check "release: body carries the kernel signature size and hash" 'rel body | grep -qF "size $csize (0x2df) hash $csha"'
-check "release: curl reads the token from a header file" 'grep -q "^curl .* -H @" "$W/r/ok-merge/argv"'
+check "release: curl reads the token from a header file" 'grep -q "^curl .* -H @" "$W/r/ok/argv"'
 check "release: reads are retried, writes are not" \
-    'grep -q "^curl .* --retry 3 -X GET " "$W/r/ok-merge/argv" && ! grep -qE "^curl .* --retry .* -X (POST|PATCH|DELETE) " "$W/r/ok-merge/argv"'
+    'grep -q "^curl .* --retry 3 -X GET " "$W/r/ok/argv" && ! grep -qE "^curl .* --retry .* -X (POST|PATCH|DELETE) " "$W/r/ok/argv"'
 
-PREP='printf "v4.2.0 beta/x" > "$BT/fake-version-name"' rcase ok-nomerge "$B" "$U0" "$W/a1024.apk" -
-check "release: no-merge build publishes at BASE; 1024-byte cert accepted" 'ok ok-nomerge && main_is ok-nomerge "$B"'
+PREP='printf "v4.2.0 beta/x" > "$BT/fake-version-name"' rcase ok-1024 "$B" "$U0" "$W/a1024.apk"
+check "release: 1024-byte cert accepted" 'ok ok-1024 && main_is ok-1024 "$B"'
 check "release: tag characters outside [A-Za-z0-9._-] become -" '[ "$(tagsha v4.2.0-beta-x-ci9)" = "$B" ]'
 
-rcase cert-big "$B" "$U0" "$W/a1025.apk" -
+rcase up-ahead "$B" "$U1" "$W/a735.apk"
+check "release: upstream sha not in the dispatched commit refused, no release" \
+    'failed up-ahead && said up-ahead "upstream $U1 is not in the dispatched commit" && [ "$(nrel)" = 0 ] && main_is up-ahead "$B"'
+rcase other-src "$U0" "$U0" "$W/a735.apk"
+check "release: build of another commit than the dispatched one refused" \
+    'failed other-src && said other-src "is not the dispatched" && [ "$(nrel)" = 0 ]'
+
+rcase cert-big "$B" "$U0" "$W/a1025.apk"
 check "release: certificate > 1024 bytes refused before any release" \
     'failed cert-big && said cert-big "the kernel accepts at most 1024" && [ "$(nrel)" = 0 ]'
-PREP='printf "{\"v4.2.0-rc3-ci9\": \"%s\"}" "$B" > "$FAKE_FORGE/tags.json"' rcase tag-exists "$B" "$U0" "$W/a735.apk" -
+PREP='printf "{\"v4.2.0-rc3-ci9\": \"%s\"}" "$B" > "$FAKE_FORGE/tags.json"' rcase tag-exists "$B" "$U0" "$W/a735.apk"
 check "release: existing tag refused" 'failed tag-exists && said tag-exists "tag v4.2.0-rc3-ci9 exists" && [ "$(nrel)" = 0 ]'
 PREP='printf "{\"7\": {\"id\": 7, \"tag_name\": \"v4.2.0-rc3-ci9\", \"draft\": false}}" > "$FAKE_FORGE/releases.json"' \
-    rcase rel-exists "$B" "$U0" "$W/a735.apk" -
+    rcase rel-exists "$B" "$U0" "$W/a735.apk"
 check "release: existing release refused" 'failed rel-exists && said rel-exists "release v4.2.0-rc3-ci9 exists"'
-rcase bad-src "not-a-sha" "$U0" "$W/a735.apk" -
+rcase bad-src "not-a-sha" "$U0" "$W/a735.apk"
 check "release: bad source sha refused" 'failed bad-src && said bad-src "bad source sha"'
-rcase bad-up "$B" "${U0:0:39}" "$W/a735.apk" -
+rcase bad-up "$B" "${U0:0:39}" "$W/a735.apk"
 check "release: bad upstream sha refused" 'failed bad-up && said bad-up "bad upstream sha"'
-rcase up-foreign "$B" "$X" "$W/a735.apk" -
+rcase up-foreign "$B" "$X" "$W/a735.apk"
 check "release: upstream sha not on upstream main refused" 'failed up-foreign && said up-foreign "is not on upstream main"'
-PREP='rm src/.ci-out/manager.apk && ln -s "$W/a735.apk" src/.ci-out/manager.apk' rcase apk-link "$B" "$U0" "$W/a735.apk" -
+PREP='rm src/.ci-out/manager.apk && ln -s "$W/a735.apk" src/.ci-out/manager.apk' rcase apk-link "$B" "$U0" "$W/a735.apk"
 check "release: symlinked manager.apk refused" 'failed apk-link && said apk-link "manager.apk is not a regular file"'
-PREP='rm src/.ci-out/src && mkfifo src/.ci-out/src' rcase src-fifo "$B" "$U0" "$W/a735.apk" -
+PREP='rm src/.ci-out/src && mkfifo src/.ci-out/src' rcase src-fifo "$B" "$U0" "$W/a735.apk"
 check "release: non-regular src refused" 'failed src-fifo && said src-fifo "src is not a regular file"'
-PREP='mv src/.ci-out real-out && ln -s ../real-out src/.ci-out' rcase out-link "$B" "$U0" "$W/a735.apk" -
+PREP='mv src/.ci-out real-out && ln -s ../real-out src/.ci-out' rcase out-link "$B" "$U0" "$W/a735.apk"
 check "release: symlinked .ci-out refused" 'failed out-link && said out-link ".ci-out is not a directory" && [ "$(nrel)" = 0 ]'
-rcase no-bundle "$M" "$U1" "$W/a735.apk" -
-check "release: merge without bundle refused" 'failed no-bundle && said no-bundle "merge.bundle is not a regular file"'
-rcase bundle-tip "$M" "$U1" "$W/a735.apk" "$W/swapped.bundle"
-check "release: bundle tip other than the built sha refused" 'failed bundle-tip && said bundle-tip "bundle tip differs"'
-rcase swapped "$MSWAP" "$U1" "$W/a735.apk" "$W/swapped.bundle"
-check "release: merge with swapped parents refused" 'failed swapped && said swapped "merge parents differ" && main_is swapped "$B"'
-rcase badtree "$MTREE" "$U1" "$W/a735.apk" "$W/badtree.bundle"
-check "release: merge with another tree refused" 'failed badtree && said badtree "merge tree differs" && main_is badtree "$B"'
-rcase octopus "$MOCT" "$U1" "$W/a735.apk" "$W/octopus.bundle"
-check "release: merge with a third parent refused, main unchanged" \
-    'failed octopus && said octopus "merge parents differ" && main_is octopus "$B" && [ "$(nrel)" = 0 ]'
-rcase corrupt "$M" "$U1" "$W/a735.apk" "$W/good.bundle" FAKE_CORRUPT_DOWNLOAD=1
+rcase corrupt "$B" "$U0" "$W/a735.apk" FAKE_CORRUPT_DOWNLOAD=1
 check "release: download-back mismatch deletes the draft, main unchanged" \
     'failed corrupt && said corrupt "deleting draft release" && [ "$(nrel)" = 0 ] && main_is corrupt "$B"'
-rcase lost-publish "$B" "$U0" "$W/a735.apk" - FAKE_LOSE_REPLY="PATCH /releases/7"
+rcase lost-publish "$B" "$U0" "$W/a735.apk" FAKE_LOSE_REPLY="PATCH /releases/7"
 check "release: publish applied but reply lost keeps the release" \
     'failed lost-publish && said lost-publish "not deleted (draft state '"'False'"')" && [ "$(nrel)" = 1 ] && [ "$(rel draft)" = False ]'
-rcase upload-fail "$B" "$U0" "$W/a735.apk" - FAKE_FAIL="POST /assets"
+rcase upload-fail "$B" "$U0" "$W/a735.apk" FAKE_FAIL="POST /assets"
 check "release: failed upload deletes the draft" 'failed upload-fail && said upload-fail "deleting draft release" && [ "$(nrel)" = 0 ]'
-rcase tag-moved "$B" "$U0" "$W/a735.apk" - FAKE_TAG_SHA="$U0"
+rcase tag-moved "$B" "$U0" "$W/a735.apk" FAKE_TAG_SHA="$U0"
 check "release: published tag at another commit fails" 'failed tag-moved && said tag-moved "points at"'
-rcase foreign-asset "$B" "$U0" "$W/a735.apk" - FAKE_ASSET_URL=https://other.example.net/attachments/a7
+rcase foreign-asset "$B" "$U0" "$W/a735.apk" FAKE_ASSET_URL=https://other.example.net/attachments/a7
 check "release: asset URL outside the forge refused, token header never sent there" \
     'failed foreign-asset && ! grep -q "other.example.net" "$W/r/foreign-asset/argv" && [ "$(nrel)" = 0 ]'
-rcase repo-asset "$B" "$U0" "$W/a735.apk" - FAKE_ASSET_URL="$SERVER/owner/BakaSU/releases/download/v4.2.0-rc3-ci9/a7"
+rcase repo-asset "$B" "$U0" "$W/a735.apk" FAKE_ASSET_URL="$SERVER/owner/BakaSU/releases/download/v4.2.0-rc3-ci9/a7"
 check "release: asset URL in the repository download path of the forge accepted" 'ok repo-asset && said repo-asset "downloading back $SERVER/owner/"'
 for n in "$W"/r/*/; do n="$(basename "$n")"; check "release ($n): token never in argv or log" "notoken $n"; done
 check "release: aapt2 from the build-writable SDK never gets the release token" '[ ! -e "$W/logs/aapt2-token" ]'
 check "release: aapt2 runs as the build user" \
-    'grep -q "^setpriv --reuid=1000 --regid=1000 --clear-groups env -i .*/aapt2 dump badging /dev/stdin" "$W/r/ok-merge/argv"'
+    'grep -q "^setpriv --reuid=1000 --regid=1000 --clear-groups env -i .*/aapt2 dump badging /dev/stdin" "$W/r/ok/argv"'
 
 echo "--- ksud installer.sh: module id of install_module"
 INST="$TREE/userspace/ksud/src/android/module/installer.sh"

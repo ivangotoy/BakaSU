@@ -1,5 +1,5 @@
-# Builds the manager (arm64-v8a) from main merged with upstream main, signs it with the fork
-# key and releases it on this forge. Logic: .forgejo/manager-ci.sh.
+# Builds the manager (arm64-v8a) from main, signs it with the fork key and releases it on this
+# forge; refuses while upstream main has commits not merged in main. Logic: .forgejo/manager-ci.sh.
 name: manager-release
 
 on:
@@ -16,9 +16,6 @@ jobs:
           SERVER_URL: ${{ github.server_url }}
           REPOSITORY: ${{ github.repository }}
           BASE_SHA: ${{ github.sha }}
-          # author of the release-time upstream merge (repository Actions variables, required)
-          MERGE_AUTHOR_NAME: ${{ vars.MERGE_AUTHOR_NAME }}
-          MERGE_AUTHOR_EMAIL: ${{ vars.MERGE_AUTHOR_EMAIL }}
           SIGN_KEYSTORE_B64: ${{ secrets.SIGN_KEYSTORE_B64 }}
           SIGN_KEY_ALIAS: ${{ secrets.SIGN_KEY_ALIAS }}
           SIGN_STORE_PASSWORD: ${{ secrets.SIGN_STORE_PASSWORD }}
