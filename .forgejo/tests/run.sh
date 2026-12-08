@@ -13,7 +13,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TREE="$(cd "${1:-$HERE/../..}" && pwd)"
 CI="$TREE/.forgejo/manager-ci.sh"
 W="$(mktemp -d)"
-trap 'rm -rf "$W"' EXIT
+trap 'chmod -R u+w "$W" 2>/dev/null; rm -rf "$W"' EXIT
 REAL_GIT="$(command -v git)"
 # the interpreter itself, not a wrapper on PATH that may need the HOME this script replaces
 REAL_PY="$(python3 -I -c 'import sys; print(sys.executable)')"
@@ -63,7 +63,7 @@ cat > "$W/bin/setpriv" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "setpriv \$*" >> "$W/logs/argv"
 while [ "\${1#--}" != "\$1" ]; do shift; done
-[ "\$1" = kill ] && exit 0
+[ "\$1" = kill ] && { env > "$W/logs/kill-env"; exit 0; }
 exec "\$@"
 EOF
 # cargo / rustup: ksud "build" writes a file and records its environment
@@ -95,15 +95,29 @@ printf '%s\n' "apksigner \$*" >> "$W/logs/argv"
 pw() { case "\$1" in pass:*) printf '%s' "\${1#pass:}" ;; env:*) n="\${1#env:}"; printf '%s' "\${!n-}" ;; *) printf 'unsupported' ;; esac; }
 out="" ks="" kp="" a=""
 while [ \$# -gt 1 ]; do
-    case "\$1" in --ks-pass) ks="\$(pw "\$2")"; shift ;; --key-pass) kp="\$(pw "\$2")"; shift ;; --out) out="\$2"; shift ;; esac
+    case "\$1" in --ks-pass) ks="\$(pw "\$2")"; shift ;; --key-pass) kp="\$(pw "\$2")"; shift ;; --out) out="\$2"; shift ;;
+        --ks) cat "\$2" > "$W/logs/ks-content"; printf '%s\n' "\$2" > "$W/logs/ks-path"; shift ;; esac
     shift
 done
 [ "\$ks" = "\$FIXTURE_STORE_PW" ] && [ "\$kp" = "\$FIXTURE_KEY_PW" ] || { echo "apksigner stub: wrong password" >&2; exit 1; }
 cp "\$1" "\$out"
 EOF
 for t in aapt2 apksigner zipalign; do ln -s "$BT/$t" "$W/bin/$t"; done
+# java -jar <dir>/apksigner.jar <args>: the apksigner stub, with the jar path logged
+mkdir -p "$BT/lib" && printf 'apksigner-jar' > "$BT/lib/apksigner.jar"
+cat > "$W/bin/java" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "java \$1 \$2" >> "$W/logs/argv"
+[ "\$1" = -jar ] && [ "\$(cat "\$2")" = apksigner-jar ] || { echo "java stub: not the apksigner jar" >&2; exit 1; }
+shift 2; exec "$BT/apksigner" "\$@"
+EOF
+# no test may run a bare kill: the build user's processes are killed only through setpriv
+printf '#!/bin/sh\nprintf "%%s\\n" "kill $*" >> "%s/logs/bare-kill"\nexit 0\n' "$W" > "$W/bin/kill"
 printf '#!/bin/sh\nexec tr -d "\\r"\n' > "$W/bin/dos2unix"
+ln -s "$W/fake-version-name" "$BT/fake-version-name"
 chmod +x "$W"/bin/* "$W/rust/cargo/bin/rustup" "$BT"/* "$SDK"/build-tools/9.0.0/* "$SDK"/ndk/*/toolchains/llvm/prebuilt/*/bin/*
+# the runner mounts the SDK read-only: the signing step refuses an apksigner the build user can write
+chmod -R a-w "$BT"
 export PATH="$W/bin:$PATH" FAKE_FORGE="$W/forge" FAKE_SERVER_URL="$SERVER" FAKE_TOKEN="$TOKEN" \
     FIXTURE_STORE_PW="$STORE_PW" FIXTURE_KEY_PW="$KEY_PW"
 mkapk() { python3 -I "$HERE/make-apk.py" "$@"; }
@@ -130,6 +144,7 @@ git clone -q "$W/upstream.git" "$W/f"
     && mkdir -p .forgejo .github/scripts manager userspace/ksud && touch userspace/ksud/.keep \
     && cp "$CI" "$TREE/.forgejo/apk-cert.py" .forgejo/ && cp "$TREE/.github/scripts/setup-rust-build.sh" .github/scripts/ \
     && cp "$TREE/repack_apk.py" "$TREE/repack_apk_multi.py" . \
+    && { [ ! -f "$TREE/.forgejo/repack.py" ] || cp "$TREE/.forgejo/repack.py" .forgejo/; } \
     && { [ ! -f "$TREE/.forgejo/repack-sign.py" ] || cp "$TREE/.forgejo/repack-sign.py" .forgejo/; } \
     && cat > manager/gradlew <<EOF
 #!/usr/bin/env bash
@@ -145,31 +160,71 @@ B="$(git -C "$W/f" rev-parse HEAD)"; U0="$(git -C "$W/u" rev-parse HEAD~1)"; U1=
 cp -a "$W/origin.git" "$W/origin.pristine"
 fresh_origin() { rm -rf "$W/origin.git"; cp -a "$W/origin.pristine" "$W/origin.git"; }
 
-echo "--- build mode: environment handed to the build user"
-git clone -q "$W/origin.git" "$W/b1"
-printf '#!/usr/bin/env bash\ncat /proc/$$/environ > "%s/logs/build-env"\n' "$W" > "$W/b1/.forgejo/manager-ci.sh"
-: > "$W/logs/argv"
-env "odd-name=1" CANARY_TOKEN="$(printf 'canary-%s' 7)" BASE_SHA="$B" SIGN_KEYSTORE_B64=a SIGN_KEY_ALIAS=b \
-    SIGN_STORE_PASSWORD="$STORE_PW" SIGN_KEY_PASSWORD="$KEY_PW" \
-    bash "$CI" build "$W/b1" > "$W/logs/b1" 2>&1
-b1=$?
+echo "--- build mode: environment handed to the build user, signing as root afterwards"
+# build-user stub: records its environment, writes an unsigned APK and src, and replaces every
+# helper of the workdir with a marker writer (root must run none of them afterwards)
+git clone -q "$W/origin.git" "$W/job/b1"
+cat > "$W/b1-stub" <<EOF
+#!/usr/bin/env bash
+cat /proc/\$\$/environ > "$W/logs/build-env"
+mkdir -p .ci-out && python3 -I "$HERE/make-apk.py" .ci-out/manager-unsigned.apk 735 v2 lib/arm64-v8a/libksud.so > /dev/null
+printf '%s\n%s\n' "\$BASE_SHA" "$U0" > .ci-out/src
+for f in .forgejo/manager-ci.sh .forgejo/repack.py .forgejo/apk-cert.py repack_apk.py repack_apk_multi.py; do
+    printf '#!/usr/bin/env bash\necho ran > "$W/logs/workdir-helper-ran"\n' > "\$f"
+done
+EOF
+cp "$W/b1-stub" "$W/job/b1/.forgejo/manager-ci.sh"
+bmode() { # bmode <log name> [VAR=value ...]: build mode from the job dir $W/job on workdir b1
+    local log="$1"; shift
+    rm -rf "$W/job/signed" "$W/job/b1/.ci-out"; cp "$W/b1-stub" "$W/job/b1/.forgejo/manager-ci.sh"
+    : > "$W/logs/argv"; rm -f "$W/logs/build-env" "$W/logs/kill-env" "$W/logs/ks-content" "$W/logs/ks-path"
+    ( cd "$W/job" && env "odd-name=1" CANARY_TOKEN="$(printf 'canary-%s' 7)" BASE_SHA="$B" \
+        SIGN_KEYSTORE_B64="$(printf 'keystore' | base64)" SIGN_KEY_ALIAS=fixture SIGN_STORE_PASSWORD="$STORE_PW" \
+        SIGN_KEY_PASSWORD="$KEY_PW" ANDROID_HOME="$SDK" "$@" bash "$CI" build b1 ) > "$W/logs/$log" 2>&1
+}
+bmode b1; b1=$?
 names="$(tr '\0' '\n' < "$W/logs/build-env" 2>/dev/null | cut -d= -f1 | sort | tr '\n' ' ')"
-allowed=" ANDROID_HOME ANDROID_SDK_ROOT BASE_SHA GIT_HTTP_LOW_SPEED_LIMIT GIT_HTTP_LOW_SPEED_TIME GRADLE_USER_HOME HOME JAVA_HOME LANG OLDPWD PATH PWD SHLVL SIGN_KEYSTORE_B64 SIGN_KEY_ALIAS SIGN_KEY_PASSWORD SIGN_STORE_PASSWORD _ "
+allowed=" ANDROID_HOME ANDROID_SDK_ROOT BASE_SHA GIT_HTTP_LOW_SPEED_LIMIT GIT_HTTP_LOW_SPEED_TIME GRADLE_USER_HOME HOME JAVA_HOME LANG OLDPWD PATH PWD SHLVL _ "
 only_allowed() { local n; for n in $names; do case "$allowed" in *" $n "*) ;; *) echo "unexpected variable $n"; return 1 ;; esac; done; }
 check "build: exits 0" '[ "$b1" = 0 ]'
 check "build: only the allowed variables reach build-user (canary dropped)" 'only_allowed && [ -n "$names" ]'
-all_present() { local n; for n in "$@"; do case " $names" in *" $n "*) ;; *) return 1 ;; esac; done; }
-check "build: signing settings and BASE_SHA reach build-user" \
-    'all_present SIGN_KEYSTORE_B64 SIGN_KEY_ALIAS SIGN_STORE_PASSWORD SIGN_KEY_PASSWORD BASE_SHA'
+check "build: BASE_SHA reaches build-user" 'case " $names" in *" BASE_SHA "*) true ;; *) false ;; esac'
+check "build: the signing secrets never reach the build user" \
+    '[ -s "$W/logs/build-env" ] && ! tr "\0" "\n" < "$W/logs/build-env" | grep -q "^SIGN_" \
+     && ! grep -qF -e "$STORE_PW" -e "$KEY_PW" "$W/logs/build-env"'
+check "build: the kill of the build user's processes gets no signing secret" \
+    '[ -f "$W/logs/kill-env" ] && ! grep -q "^SIGN_" "$W/logs/kill-env"'
 check "build: non-identifier variable dropped" 'case "$names" in *odd-name*) false ;; esac'
-check "build: HOME is the workspace .ci-home" 'tr "\0" "\n" < "$W/logs/build-env" | grep -qx "HOME=$W/b1/.ci-home"'
+check "build: HOME is the workspace .ci-home" 'tr "\0" "\n" < "$W/logs/build-env" | grep -qx "HOME=$W/job/b1/.ci-home"'
 check "build: build-user runs as uid 1000, its processes are killed after" \
     'grep -q -- "--reuid=1000 --regid=1000 --clear-groups bash" "$W/logs/argv" && grep -q -- "--reuid=1000 --regid=1000 --clear-groups kill -9 -1" "$W/logs/argv"'
+check "build: the APK is signed after the build user's processes are killed" \
+    '[ "$(grep -n -e "clear-groups kill -9 -1" -e "^apksigner sign" "$W/logs/argv" | cut -d: -f2- | cut -c1-14 | tr "\n" "|")" = "setpriv --reui|apksigner sign|" ]'
+check "build: signed APK outside the workdir, with the fork key, key file gone" \
+    '[ -f "$W/job/signed/manager.apk" ] && [ ! -L "$W/job/signed" ] && [ "$(cat "$W/logs/ks-content")" = keystore ] \
+     && [ ! -e "$(cat "$W/logs/ks-path")" ] && [ ! -e "$W/job/signed/unsigned.apk" ]'
+check "build: signing passwords never in argv or the log" '! grep -qF -e "$STORE_PW" -e "$KEY_PW" "$W/logs/argv" "$W/logs/b1"'
+check "build: nothing of the workdir runs after build-user" '[ ! -e "$W/logs/workdir-helper-ran" ]'
+check "build: signs with a copy of the SDK's apksigner.jar taken before the build" \
+    'grep -q "^java -jar /" "$W/logs/argv" && ! grep -q "^java -jar $SDK" "$W/logs/argv" \
+     && [ "$(grep -n -e "^java -jar" -e "clear-groups bash" "$W/logs/argv" | head -1 | cut -d: -f2 | cut -c1-7)" = "setpriv" ]'
+bmode b1-nosign SIGN_KEY_PASSWORD="$(true)"; b1n=$?
+check "build: missing signing setting refused by name before any build" \
+    '[ "$b1n" != 0 ] && grep -q "SIGN_KEY_PASSWORD is not set" "$W/logs/b1-nosign" && [ ! -e "$W/logs/build-env" ]'
+bmode b1-badpw FIXTURE_STORE_PW=other; b1p=$?
+check "build: signing failure fails the build, no signed APK, passwords not logged" \
+    '[ "$b1p" != 0 ] && grep -q "apksigner sign failed" "$W/logs/b1-badpw" && [ ! -e "$W/job/signed/manager.apk" ] \
+     && ! grep -qF -e "$STORE_PW" -e "$KEY_PW" "$W/logs/b1-badpw"'
+chmod u+w "$BT"
+bmode b1-rw; b1w=$?
+chmod a-w "$BT"
+check "build: an SDK apksigner the build user can write (no read-only mount) is refused before the build" \
+    '[ "$b1w" != 0 ] && grep -q "the build user can write" "$W/logs/b1-rw" && ! grep -q "^apksigner sign" "$W/logs/argv" \
+     && [ ! -e "$W/logs/ks-content" ] && [ ! -e "$W/logs/build-env" ]'
 
 buser() { # buser <workdir> [VAR=value ...]: build-user with fixture settings
     local d="$1"; shift
-    ( cd "$W" && env BASE_SHA="$(git -C "$d" rev-parse HEAD)" SIGN_KEYSTORE_B64="$(printf 'keystore' | base64)" \
-        SIGN_KEY_ALIAS=fixture SIGN_STORE_PASSWORD="$STORE_PW" SIGN_KEY_PASSWORD="$KEY_PW" CI_RUST_HOME="$W/rust" \
+    ( cd "$W" && env BASE_SHA="$(git -C "$d" rev-parse HEAD)" CI_RUST_HOME="$W/rust" \
         ANDROID_HOME="$SDK" GRADLE_USER_HOME="$W/gradle" "$@" bash "$CI" build-user "$d" )
 }
 echo "--- build-user mode (upstream ahead: refused)"
@@ -179,7 +234,7 @@ buser "$W/b2" > "$W/logs/b2" 2>&1
 b2=$?
 check "build-user: upstream commits not in the built commit refused before any build, nothing merged" \
     '[ "$b2" != 0 ] && grep -q "upstream has new commits: merge and review them in main first" "$W/logs/b2" \
-     && [ "$(git -C "$W/b2" rev-parse HEAD)" = "$B" ] && [ ! -e "$W/b2/.ci-out/manager.apk" ] \
+     && [ "$(git -C "$W/b2" rev-parse HEAD)" = "$B" ] && [ ! -e "$W/b2/.ci-out/manager-unsigned.apk" ] \
      && ! grep -qE "^(cargo|gradlew|rustup) " "$W/logs/argv"'
 
 echo "--- build-user mode (upstream already merged)"
@@ -193,15 +248,13 @@ b3=$?
 O="$W/b3/.ci-out"
 check "build-user: exits 0, src = BASE and the upstream sha" \
     '[ "$b3" = 0 ] && [ "$(sed -n 1p "$O/src")" = "$B3" ] && [ "$(sed -n 2p "$O/src")" = "$U1" ] && [ ! -e "$O/merge.bundle" ]'
-check "build-user: manager.apk written" '[ -f "$O/manager.apk" ]'
+check "build-user: unsigned, aligned manager-unsigned.apk with ksud written" \
+    '[ -f "$O/manager-unsigned.apk" ] && python3 -I -c "import sys,zipfile;sys.exit(\"lib/arm64-v8a/libksud.so\" not in zipfile.ZipFile(sys.argv[1]).namelist())" "$O/manager-unsigned.apk"'
 check "build-user: fork -ciN tags dropped, upstream tags kept" '[ "$(git -C "$W/b3" tag -l | tr "\n" " ")" = "v4.2.0-rc3 " ]'
 check "build-user: only the arm64-v8a APK is repacked" \
     '[ "$(find "$W/b3/manager/app/build/outputs/apk/release" -name "*.apk" | wc -l)" = 1 ]'
-check "build-user: signing key file removed" '[ ! -e "$HOME/fork-key.p12" ]'
-check "build-user: apksigner sign ran (stub checks the passwords)" 'grep -q "^apksigner sign" "$W/logs/argv"'
-check "build-user: signing passwords never in argv" '! grep -qF -e "$STORE_PW" -e "$KEY_PW" "$W/logs/argv"'
-check "build-user: signing secrets not in the Gradle environment" '[ -f "$W/logs/gradle-env" ] && ! grep -q "^SIGN_" "$W/logs/gradle-env"'
-check "build-user: signing secrets not in the cargo environment" '[ -f "$W/logs/cargo-env" ] && ! grep -q "^SIGN_" "$W/logs/cargo-env"'
+check "build-user: never signs (no apksigner, no signing setting needed)" '! grep -q "^apksigner" "$W/logs/argv"'
+check "build-user: no manager.apk left in .ci-out" '[ ! -e "$O/manager.apk" ]'
 
 echo "--- build-user mode: rustup-init download into an empty rust home"
 git clone -q "$W/b3" "$W/b5"
@@ -211,22 +264,6 @@ b5=$?
 check "build-user: rustup-init with another sha256 refused, never run, not left behind" \
     '[ "$b5" != 0 ] && grep -q "rustup-init 1.29.3 sha256 differs from the pinned one" "$W/logs/b5" \
      && [ ! -e "$W/logs/rustup-init-ran" ] && [ ! -e "$W/rust-empty/rustup-init" ]'
-
-echo "--- build-user mode: failures"
-buser "$W/b3" SIGN_KEY_PASSWORD="$(true)" > "$W/logs/b3-nosign" 2>&1
-b3n=$?
-check "build-user: missing signing setting refused by name" '[ "$b3n" != 0 ] && grep -q "SIGN_KEY_PASSWORD is not set" "$W/logs/b3-nosign"'
-buser "$W/b3" FIXTURE_STORE_PW=other > "$W/logs/b3-badpw" 2>&1
-b3p=$?
-check "build-user: signing failure fails the build, passwords not logged" \
-    '[ "$b3p" != 0 ] && grep -q "apksigner failed" "$W/logs/b3-badpw" && ! grep -qF -e "$STORE_PW" -e "$KEY_PW" "$W/logs/b3-badpw"'
-python3 -I -c 'import json,os,sys;json.dump({"signing":{"keystore_pass":os.environ["FIXTURE_STORE_PW"],"key_pass":os.environ["FIXTURE_KEY_PW"]}},open(sys.argv[1],"w"))' \
-    "$W/b3/repack-config.json"
-buser "$W/b3" > "$W/logs/b3-config" 2>&1
-b3c=$?
-rm -f "$W/b3/repack-config.json"
-check "build-user: signing refused when apksigner would not get env: password references" \
-    '[ "$b3c" != 0 ] && grep -q "did not get both passwords as env: references" "$W/logs/b3-config"'
 
 # release fixtures: X is a commit that is not on upstream main
 git clone -q "$W/upstream.git" "$W/m"
@@ -238,10 +275,10 @@ mkapk "$W/a735.apk" 735 v2 > "$W/a735.want"; mkapk "$W/a1024.apk" 1024 v2 > /dev
 rcase() {
     local n="$1" src="$2" up="$3" apk="$4"; shift 4
     local d="$W/r/$n"
-    mkdir -p "$d/src/.ci-out"; rm -rf "$W/forge"; mkdir -p "$W/forge"; fresh_origin
+    mkdir -p "$d/src/.ci-out" "$d/signed"; rm -rf "$W/forge"; mkdir -p "$W/forge"; fresh_origin
     printf '%s\n%s\n' "$src" "$up" > "$d/src/.ci-out/src"
-    cp "$apk" "$d/src/.ci-out/manager.apk"
-    rm -f "$BT/fake-version-name"
+    cp "$apk" "$d/signed/manager.apk"
+    rm -f "$W/fake-version-name"
     [ -z "${PREP:-}" ] || ( cd "$d" && eval "$PREP" )
     : > "$W/logs/argv"
     ( cd "$d" && env RELEASE_TOKEN="$TOKEN" RUN_NUMBER=9 SERVER_URL="$SERVER" REPOSITORY="$REPOSITORY" BASE_SHA="$B" \
@@ -272,7 +309,7 @@ check "release: curl reads the token from a header file" 'grep -q "^curl .* -H @
 check "release: reads are retried, writes are not" \
     'grep -q "^curl .* --retry 3 -X GET " "$W/r/ok/argv" && ! grep -qE "^curl .* --retry .* -X (POST|PATCH|DELETE) " "$W/r/ok/argv"'
 
-PREP='printf "v4.2.0 beta/x" > "$BT/fake-version-name"' rcase ok-1024 "$B" "$U0" "$W/a1024.apk"
+PREP='printf "v4.2.0 beta/x" > "$W/fake-version-name"' rcase ok-1024 "$B" "$U0" "$W/a1024.apk"
 check "release: 1024-byte cert accepted" 'ok ok-1024 && main_is ok-1024 "$B"'
 check "release: tag characters outside [A-Za-z0-9._-] become -" '[ "$(tagsha v4.2.0-beta-x-ci9)" = "$B" ]'
 
@@ -297,8 +334,12 @@ rcase bad-up "$B" "${U0:0:39}" "$W/a735.apk"
 check "release: bad upstream sha refused" 'failed bad-up && said bad-up "bad upstream sha"'
 rcase up-foreign "$B" "$X" "$W/a735.apk"
 check "release: upstream sha not on upstream main refused" 'failed up-foreign && said up-foreign "is not on upstream main"'
-PREP='rm src/.ci-out/manager.apk && ln -s "$W/a735.apk" src/.ci-out/manager.apk' rcase apk-link "$B" "$U0" "$W/a735.apk"
+PREP='rm signed/manager.apk && ln -s "$W/a735.apk" signed/manager.apk' rcase apk-link "$B" "$U0" "$W/a735.apk"
 check "release: symlinked manager.apk refused" 'failed apk-link && said apk-link "manager.apk is not a regular file"'
+PREP='mv signed real-signed && ln -s real-signed signed' rcase signed-link "$B" "$U0" "$W/a735.apk"
+check "release: symlinked signed dir refused" 'failed signed-link && said signed-link "signed is not a directory" && [ "$(nrel)" = 0 ]'
+PREP='cp signed/manager.apk src/.ci-out/manager.apk && rm signed/manager.apk' rcase out-apk "$B" "$U0" "$W/a735.apk"
+check "release: an APK in the build user's .ci-out is never released" 'failed out-apk && said out-apk "signed/manager.apk is not a regular file" && [ "$(nrel)" = 0 ]'
 PREP='rm src/.ci-out/src && mkfifo src/.ci-out/src' rcase src-fifo "$B" "$U0" "$W/a735.apk"
 check "release: non-regular src refused" 'failed src-fifo && said src-fifo "src is not a regular file"'
 PREP='mv src/.ci-out real-out && ln -s ../real-out src/.ci-out' rcase out-link "$B" "$U0" "$W/a735.apk"
@@ -378,6 +419,8 @@ rm "$K/security/selinux/selinuxfs.c"
 kmk static_export_check.mk > "$W/kexport-missing.out"; kx=$?
 check "static_export_check.mk: an unreadable source fails the check" \
     '[ "$kx" != 0 ] && grep -qF "export write_op in your kernel'"'"'s selinuxfs.c" "$W/kexport-missing.out"'
+
+check "no bare kill ran (only setpriv as the build user)" '[ ! -e "$W/logs/bare-kill" ]'
 
 echo
 echo "forgejo tests: $npass passed, $nfail failed"

@@ -3,11 +3,14 @@
 #
 #   manager-ci.sh build <workdir>       root in the job container: hands the tree to an
 #                                       unprivileged user with a scrubbed environment and runs
-#                                       build-user as that user
+#                                       build-user as that user, kills that user's processes, then
+#                                       signs the APK with the fork key -> ./signed/manager.apk
 #   manager-ci.sh build-user <workdir>  unprivileged: refuse when upstream main has commits that are
 #                                       not in the built commit, build ksud (arm64), build the
-#                                       release APK with Gradle, repack it with ksud and sign it with
-#                                       the fork key -> $OUT/manager.apk
+#                                       release APK with Gradle, repack it with ksud and zipalign
+#                                       it, unsigned -> $OUT/manager-unsigned.apk
+#   manager-ci.sh sign <workdir>        $OUT/manager-unsigned.apk -> $OUT/manager.apk with the fork
+#                                       key (checks without root; a release signs in build mode)
 #   manager-ci.sh release <workdir>     forge token: draft release -> upload -> download back and
 #                                       compare sha256 -> publish
 #
@@ -38,15 +41,54 @@ jget() { python3 -I -c 'import json,sys;d=json.load(sys.stdin)
 for k in sys.argv[1].split("."): d=d[int(k)] if k.isdigit() else d[k]
 print(d)' "$1"; }
 build_tool() { printf '%s\n' "${ANDROID_HOME:-/opt/android-sdk}"/build-tools/*/"$1" | sort -V | tail -n1; }
-
-if [ "$MODE" = build-user ]; then
-    cd "$WORK"
+# build results are data owned by the build user: regular files only, checked before use
+regular() { [ -f "$1" ] && [ ! -L "$1" ] || die "$1 is not a regular file"; }
+# as_build <command>: run as the build user with only PATH in the environment (as root), else as
+# the caller (sign mode without root); used for read-only probes only
+as_build() {
+    if [ "$(id -u)" = 0 ]; then env -i PATH="$PATH" setpriv --reuid="$BUILD_UID" --regid="$BUILD_UID" --clear-groups "$@"
+    else env -i PATH="$PATH" "$@"; fi
+}
+# snapshot_signer <dir>: copy the SDK's apksigner.jar into <dir> (a directory the build user
+# cannot write) and print the copy's path. Refuses an SDK whose apksigner the build user can
+# write (the runner mounts the SDK read-only); a probe that fails also refuses.
+snapshot_signer() {
+    local signer dir jar out
+    signer="$(build_tool apksigner)"
+    [ -e "$signer" ] || die "apksigner not found in ${ANDROID_HOME:-/opt/android-sdk}/build-tools"
+    dir="$(dirname "$(readlink -f "$signer")")"
+    jar="$dir/lib/apksigner.jar"
+    [ -f "$jar" ] || die "$jar not found"
+    out="$(as_build find "$dir/" -maxdepth 2 -writable -print -quit)" || die "cannot check who can write $dir"
+    [ -z "$out" ] || die "the build user can write $dir: no signing with that apksigner"
+    cp "$jar" "$1/apksigner.jar"
+    log "apksigner.jar from $dir sha256 $(sha "$1/apksigner.jar")"
+    printf '%s\n' "$1/apksigner.jar"
+}
+# sign_apk <apksigner.jar> <unsigned apk> <signed apk>: APK signature scheme v2 only (as upstream
+# signs) with the fork key from SIGN_* shell variables; the passwords reach apksigner by
+# environment (env: references), never argv. Runs no file of the build tree.
+sign_apk() {
+    local jar="$1" in="$2" out="$3" key rc=0
+    key="$(umask 077; mktemp -d)"
+    (umask 077; printf '%s' "$SIGN_KEYSTORE_B64" | base64 -d > "$key/key.p12") || rc=1
+    [ "$rc" = 0 ] && { SIGN_STORE_PASSWORD="$SIGN_STORE_PASSWORD" SIGN_KEY_PASSWORD="$SIGN_KEY_PASSWORD" \
+        java -jar "$jar" sign --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled false \
+        --v4-signing-enabled false --ks "$key/key.p12" --ks-key-alias "$SIGN_KEY_ALIAS" \
+        --ks-pass env:SIGN_STORE_PASSWORD --key-pass env:SIGN_KEY_PASSWORD --out "$out" "$in" >&2 || rc=1; }
+    rm -rf "$key"
+    [ "$rc" = 0 ] || die "apksigner sign failed"
+    java -jar "$jar" verify "$out" || die "apksigner verify failed"
+}
+need_sign_settings() {
+    local v
     for v in SIGN_KEYSTORE_B64 SIGN_KEY_ALIAS SIGN_STORE_PASSWORD SIGN_KEY_PASSWORD; do
         [ -n "${!v:-}" ] || die "$v is not set"
     done
-    # shell variables from here on: cargo, Gradle and their build scripts do not inherit them;
-    # only the sign step gets the passwords, in its own environment
-    export -n SIGN_KEYSTORE_B64 SIGN_KEY_ALIAS SIGN_STORE_PASSWORD SIGN_KEY_PASSWORD
+}
+
+if [ "$MODE" = build-user ]; then
+    cd "$WORK"
     BASE_SHA="${BASE_SHA:-$(git rev-parse HEAD)}"
     rm -rf "$OUT"; mkdir -p "$OUT"
     printf '.ci-out/\n.ci-home/\n/target/\n/dist/\n' >> .git/info/exclude
@@ -104,32 +146,42 @@ if [ "$MODE" = build-user ]; then
     [ "${#apks[@]}" = 1 ] || die "expected one $ABI release APK in $d, found ${#apks[@]}"
     find "$d" -maxdepth 1 -name '*.apk' ! -path "${apks[0]}" -delete
 
-    # repack with ksud and sign (upstream build-manager.yml repack-manager job)
-    KEY="$HOME/fork-key.p12"
-    trap 'rm -f "$KEY"' EXIT
-    (umask 077; printf '%s' "$SIGN_KEYSTORE_B64" | base64 -d > "$KEY")
-    rm -rf dist
-    # upstream repack_apk_multi.py, with apksigner reading the passwords from its environment
-    SIGN_STORE_PASSWORD="$SIGN_STORE_PASSWORD" SIGN_KEY_PASSWORD="$SIGN_KEY_PASSWORD" \
-        python3 -I .forgejo/repack-sign.py "$WORK" "$ABI" "$KEY" "$SIGN_KEY_ALIAS" >&2
-    mapfile -t apks < <(find dist -maxdepth 1 -name '*.apk')
-    [ "${#apks[@]}" = 1 ] || die "repack left ${#apks[@]} APKs in dist"
-    "$(build_tool apksigner)" verify "${apks[0]}" || die "apksigner verify failed"
-    mv "${apks[0]}" "$OUT/manager.apk"
-    log "built $OUT/manager.apk sha256 $(sha "$OUT/manager.apk")"
+    # repack with ksud and zipalign (upstream build-manager.yml repack-manager job, without the
+    # signing: root signs after this user's processes are gone)
+    python3 -I .forgejo/repack.py "$WORK" "$ABI" "$OUT/manager-unsigned.apk" >&2
+    log "built $OUT/manager-unsigned.apk sha256 $(sha "$OUT/manager-unsigned.apk")"
+    exit 0
+fi
+
+if [ "$MODE" = sign ]; then
+    need_sign_settings
+    regular "$OUT/manager-unsigned.apk"
+    SIGNER_DIR="$(umask 077; mktemp -d)"
+    trap 'rm -rf "$SIGNER_DIR"' EXIT
+    JAR="$(snapshot_signer "$SIGNER_DIR")"
+    sign_apk "$JAR" "$OUT/manager-unsigned.apk" "$OUT/manager.apk"
     exit 0
 fi
 
 if [ "$MODE" = build ]; then
     : "${BASE_SHA:?}"
+    need_sign_settings
+    # the signing secrets stay shell variables of this root shell: no child inherits them
+    export -n SIGN_KEYSTORE_B64 SIGN_KEY_ALIAS SIGN_STORE_PASSWORD SIGN_KEY_PASSWORD
+    # the signed APK goes next to the workdir, in a directory the build user does not own
+    JOB="$(pwd)" SIGNED="$(pwd)/signed"
+    case "$SIGNED/" in "$WORK"/*) die "run build mode from outside $WORK" ;; esac
+    # the signer is copied before the build: nothing the build runs can replace the copy
+    SIGNER_DIR="$(umask 077; mktemp -d)"
+    trap 'rm -rf "$SIGNER_DIR"' EXIT
+    JAR="$(snapshot_signer "$SIGNER_DIR")"
     cd "$WORK"
     mkdir -p "$WORK/.ci-home"
     chown -R "$BUILD_UID:$BUILD_UID" "$WORK"
     log "building $BASE_SHA as uid $BUILD_UID"
-    # The build user gets exactly the variables below (the signing secrets by environment, never
-    # argv: apksigner reads the passwords as env: references, .forgejo/repack-sign.py):
-    # un-export everything else, and let env(1) drop what bash cannot.
-    (   keep=" PATH JAVA_HOME SIGN_KEYSTORE_B64 SIGN_KEY_ALIAS SIGN_STORE_PASSWORD SIGN_KEY_PASSWORD BASE_SHA GIT_HTTP_LOW_SPEED_LIMIT GIT_HTTP_LOW_SPEED_TIME "
+    # The build user gets exactly the variables below (never the signing secrets): un-export
+    # everything else, and let env(1) drop what bash cannot.
+    (   keep=" PATH JAVA_HOME BASE_SHA GIT_HTTP_LOW_SPEED_LIMIT GIT_HTTP_LOW_SPEED_TIME "
         drop=()
         for v in $(compgen -e); do
             case "$keep" in *" $v "*) ;; *) export -n "${v?}" 2>/dev/null || drop+=(-u "$v") ;; esac
@@ -142,8 +194,18 @@ if [ "$MODE" = build ]; then
         exec env ${drop[@]+"${drop[@]}"} setpriv --reuid="$BUILD_UID" --regid="$BUILD_UID" --clear-groups \
             bash "$WORK/.forgejo/manager-ci.sh" build-user "$WORK"
     ) || die "build failed"
-    setpriv --reuid="$BUILD_UID" --regid="$BUILD_UID" --clear-groups kill -9 -1 2>/dev/null || true
-    log "build done"
+    # always through setpriv (never a bare kill): only the build uid's processes, empty environment
+    env -i PATH="$PATH" setpriv --reuid="$BUILD_UID" --regid="$BUILD_UID" --clear-groups kill -9 -1 2>/dev/null || true
+    log "build done, signing as $(id -un)"
+    # from here on nothing in $WORK is run: its unsigned APK is copied out as data and signed
+    cd "$JOB"
+    [ -d "$OUT" ] && [ ! -L "$OUT" ] || die "$OUT is not a directory"
+    regular "$OUT/manager-unsigned.apk"
+    rm -rf "$SIGNED"; mkdir -m 0755 "$SIGNED"
+    cp "$OUT/manager-unsigned.apk" "$SIGNED/unsigned.apk"
+    sign_apk "$JAR" "$SIGNED/unsigned.apk" "$SIGNED/manager.apk"
+    rm -f "$SIGNED/unsigned.apk"
+    log "signed $SIGNED/manager.apk sha256 $(sha "$SIGNED/manager.apk")"
     exit 0
 fi
 
@@ -176,10 +238,11 @@ cd "$REL/repo"
 git cat-file -e "$BASE_SHA^{commit}" || die "base $BASE_SHA not in main"
 git merge-base --is-ancestor "$BASE_SHA" HEAD || die "base $BASE_SHA not in main"
 
-# build results are data owned by the build user: regular files only, checked before use
-regular() { [ -f "$1" ] && [ ! -L "$1" ] || die "$1 is not a regular file"; }
+# build results: src from the build user's $OUT (data, checked), the APK as root signed it
+SIGNED="$(dirname "$REL")/signed"
 [ -d "$OUT" ] && [ ! -L "$OUT" ] || die "$OUT is not a directory"
-regular "$OUT/src"; regular "$OUT/manager.apk"
+[ -d "$SIGNED" ] && [ ! -L "$SIGNED" ] || die "$SIGNED is not a directory"
+regular "$OUT/src"; regular "$SIGNED/manager.apk"
 { read -r SRC_SHA; read -r UP_SHA; } < "$OUT/src"
 [[ "$SRC_SHA" =~ ^[0-9a-f]{40}$ ]] || die "bad source sha"
 [[ "$UP_SHA" =~ ^[0-9a-f]{40}$ ]] || die "bad upstream sha"
@@ -188,7 +251,7 @@ git fetch -q --no-tags "$UPSTREAM_URL" "$UPSTREAM_BRANCH"
 git merge-base --is-ancestor "$UP_SHA" FETCH_HEAD || die "$UP_SHA is not on upstream $UPSTREAM_BRANCH"
 git merge-base --is-ancestor "$UP_SHA" "$BASE_SHA" || die "upstream $UP_SHA is not in the dispatched commit"
 APK_SRC="$REL/manager.apk"
-cp "$OUT/manager.apk" "$APK_SRC"
+cp "$SIGNED/manager.apk" "$APK_SRC"
 chmod 0644 "$APK_SRC"
 
 # version from the APK; signing certificate as the kernel reads it (first certificate of the
