@@ -43,7 +43,9 @@ python3 .forgejo/apk-cert.py BakaSU-<tag>-arm64-v8a.apk  # prints: 725 572983b8a
 
 `.forgejo/manager-ci.sh` builds the dispatched commit as an unprivileged user, signs the APK
 as root afterwards, then drafts the release, uploads the APK, downloads it back, compares the
-sha256 and publishes. A failure before publishing deletes the draft. It refuses to go on when:
+sha256 and publishes. A failure before publishing deletes the draft. Of the checks that stop
+a run (inputs, digests, existing tags, the download back and more), these need a change in
+the repository:
 
 - upstream `main` has commits that are not in the built commit; the log lists them (count and
   the newest 20). Merge and review them in `main` first.
