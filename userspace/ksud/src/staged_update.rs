@@ -1,45 +1,131 @@
 use std::{
-    fs, io,
+    fs::{self, File, OpenOptions, TryLockError},
+    io,
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 
 /// An earlier staged install of a module (`modules_update/<id>`), moved aside while a new install
 /// of that module stages into the same dir: a failed install puts it back, a successful one drops it.
+///
+/// While the install runs, a trace file next to the set-aside dir (`.<id>.install`; module ids
+/// start with a letter) is kept locked. An install that was killed leaves the trace unlocked: its
+/// partial staging is undone by the next install of the module or by [`undo_killed_installs`] at
+/// boot, before the staging could go live.
 pub struct SetAside {
     staged: PathBuf,
     saved: Option<PathBuf>,
+    trace: PathBuf,
+    _lock: File,
+}
+
+fn trace_path(saved: &Path) -> io::Result<PathBuf> {
+    match (saved.parent(), saved.file_name()) {
+        (Some(parent), Some(name)) => {
+            let mut trace = std::ffi::OsString::from(".");
+            trace.push(name);
+            trace.push(".install");
+            Ok(parent.join(trace))
+        }
+        _ => Err(io::Error::other(format!(
+            "bad set-aside path {}",
+            saved.display()
+        ))),
+    }
+}
+
+/// Opens `trace` (created 0600 if missing) and takes its lock without waiting: `None` while the
+/// install that holds it is still running.
+fn lock_trace(trace: &Path) -> io::Result<Option<File>> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(trace)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
+}
+
+/// Undoes a killed install: its partial `staged` goes and the earlier staging it had set aside
+/// comes back. Without a staging dir the install may have ended in a hot install that is live
+/// now: an older staging is then dropped, never brought back over it. Returns whether an earlier
+/// staging was restored.
+fn undo_killed(staged: &Path, saved: &Path) -> io::Result<bool> {
+    let staging = staged.exists();
+    if staging {
+        fs::remove_dir_all(staged)?;
+    }
+    if saved.is_dir() {
+        if staging {
+            fs::rename(saved, staged)?;
+            return Ok(true);
+        }
+        fs::remove_dir_all(saved)?;
+    }
+    Ok(false)
 }
 
 impl SetAside {
     /// Moves `staged` to `saved` (same filesystem) when it exists; a leftover `saved` goes first.
+    /// A killed earlier install of the module (its trace left behind) is undone first.
     pub fn take(staged: &Path, saved: &Path) -> io::Result<Self> {
-        if saved.exists() {
-            fs::remove_dir_all(saved)?;
-        }
-        if !staged.is_dir() {
-            return Ok(Self {
-                staged: staged.to_path_buf(),
-                saved: None,
-            });
-        }
+        let trace = trace_path(saved)?;
         if let Some(parent) = saved.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::rename(staged, saved)?;
-        Ok(Self {
-            staged: staged.to_path_buf(),
-            saved: Some(saved.to_path_buf()),
-        })
+        let killed = trace.exists();
+        let Some(lock) = lock_trace(&trace)? else {
+            return Err(io::Error::other(format!(
+                "another install of {} is running",
+                staged.display()
+            )));
+        };
+        // an undo that fails keeps the trace: the next boot or install undoes it again
+        if killed {
+            undo_killed(staged, saved)?;
+        }
+        let set_aside = || -> io::Result<Option<PathBuf>> {
+            if saved.exists() {
+                fs::remove_dir_all(saved)?;
+            }
+            if !staged.is_dir() {
+                return Ok(None);
+            }
+            fs::rename(staged, saved)?;
+            Ok(Some(saved.to_path_buf()))
+        };
+        match set_aside() {
+            Ok(saved) => Ok(Self {
+                staged: staged.to_path_buf(),
+                saved,
+                trace,
+                _lock: lock,
+            }),
+            // nothing was set aside: the staging in place is not a killed install's
+            Err(e) => {
+                let _ = fs::remove_file(&trace);
+                Err(e)
+            }
+        }
     }
 
     /// The new install failed: its staging goes and the earlier one comes back.
     /// Returns whether an earlier staged install was restored (once; later calls return false).
     pub fn restore(&self) -> bool {
-        let Some(saved) = self.saved.as_ref().filter(|saved| saved.is_dir()) else {
-            return false;
+        let restored = match self.saved.as_ref().filter(|saved| saved.is_dir()) {
+            Some(saved) => {
+                let _ = fs::remove_dir_all(&self.staged);
+                fs::rename(saved, &self.staged).is_ok()
+            }
+            None => false,
         };
-        let _ = fs::remove_dir_all(&self.staged);
-        fs::rename(saved, &self.staged).is_ok()
+        let _ = fs::remove_file(&self.trace);
+        restored
     }
 
     /// The new install succeeded: the earlier staged install is dropped.
@@ -47,12 +133,58 @@ impl SetAside {
         if let Some(saved) = &self.saved {
             let _ = fs::remove_dir_all(saved);
         }
+        let _ = fs::remove_file(&self.trace);
     }
+}
+
+/// What [`undo_killed_installs`] did for one module id.
+#[derive(Debug)]
+pub enum KilledInstall {
+    /// partial staging removed; `true`: the earlier staging it had set aside is back
+    Undone(bool),
+    /// the install is still running: its staging must not be applied now
+    Running,
+    /// the staging could not be undone: it must not be applied
+    Failed(io::Error),
+}
+
+/// Before staged updates are applied (`update_dir`/<id>): every install that set its earlier
+/// staging aside in `saved_dir` and was killed before it finished is undone.
+pub fn undo_killed_installs(update_dir: &Path, saved_dir: &Path) -> Vec<(String, KilledInstall)> {
+    let Ok(entries) = fs::read_dir(saved_dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(id) = name
+            .to_str()
+            .and_then(|n| n.strip_prefix('.'))
+            .and_then(|n| n.strip_suffix(".install"))
+            .filter(|id| id.starts_with(|c: char| c.is_ascii_alphabetic()))
+        else {
+            continue;
+        };
+        let trace = entry.path();
+        let result = match lock_trace(&trace) {
+            Ok(None) => KilledInstall::Running,
+            Ok(Some(_lock)) => match undo_killed(&update_dir.join(id), &saved_dir.join(id)) {
+                Ok(restored) => {
+                    let _ = fs::remove_file(&trace);
+                    KilledInstall::Undone(restored)
+                }
+                Err(e) => KilledInstall::Failed(e),
+            },
+            Err(e) => KilledInstall::Failed(e),
+        };
+        out.push((id.to_string(), result));
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
-    use super::SetAside;
+    use super::{KilledInstall, SetAside, undo_killed_installs};
     use std::fs;
 
     #[test]
@@ -111,5 +243,116 @@ mod tests {
         fs::create_dir_all(&staged).unwrap();
 
         assert!(!aside.restore());
+    }
+
+    // an install killed while it staged v3 (no restore, no discard): the retry that fails too
+    // must bring back the good v2 staging, never the killed install's partial one
+    #[test]
+    fn retry_after_a_killed_install_keeps_the_earlier_staging() {
+        let dir = tempfile::tempdir().unwrap();
+        let staged = dir.path().join("modules_update/m");
+        let saved = dir.path().join("ksu/.staged_update/m");
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(staged.join("module.prop"), "version=v2").unwrap();
+
+        let killed = SetAside::take(&staged, &saved).unwrap();
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(staged.join("module.prop"), "version=v3 partial").unwrap();
+        drop(killed);
+
+        let retry = SetAside::take(&staged, &saved).unwrap();
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(staged.join("module.prop"), "version=v4 partial").unwrap();
+        assert!(retry.restore());
+        assert_eq!(
+            fs::read_to_string(staged.join("module.prop")).unwrap(),
+            "version=v2"
+        );
+    }
+
+    // a take that fails (here: a stale set-aside dir that cannot be removed) leaves no trace:
+    // the staging it left in place is never undone as a killed install's
+    #[test]
+    fn failed_take_leaves_the_staging_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let update = dir.path().join("modules_update");
+        let saved_dir = dir.path().join("ksu/.staged_update");
+        fs::create_dir_all(update.join("m")).unwrap();
+        fs::write(update.join("m/module.prop"), "version=v2").unwrap();
+        fs::create_dir_all(saved_dir.join("m/locked")).unwrap();
+        fs::write(saved_dir.join("m/locked/f"), "").unwrap();
+        fs::set_permissions(
+            saved_dir.join("m/locked"),
+            fs::Permissions::from_mode(0o555),
+        )
+        .unwrap();
+        if fs::remove_file(saved_dir.join("m/locked/f")).is_ok() {
+            return; // root ignores the mode: nothing to test here
+        }
+
+        assert!(SetAside::take(&update.join("m"), &saved_dir.join("m")).is_err());
+        let undone = undo_killed_installs(&update, &saved_dir);
+        fs::set_permissions(
+            saved_dir.join("m/locked"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        assert!(undone.is_empty(), "{undone:?}");
+        assert_eq!(
+            fs::read_to_string(update.join("m/module.prop")).unwrap(),
+            "version=v2"
+        );
+    }
+
+    // boot after killed installs: their partial stagings are never applied, an earlier staging
+    // comes back; a running install (trace locked) is left as it is
+    #[test]
+    fn boot_undoes_killed_installs_and_skips_running_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let update = dir.path().join("modules_update");
+        let saved_dir = dir.path().join("ksu/.staged_update");
+        let staging = |id: &str, prop: &str| {
+            fs::create_dir_all(update.join(id)).unwrap();
+            fs::write(update.join(id).join("module.prop"), prop).unwrap();
+        };
+        let prop = |id: &str| fs::read_to_string(update.join(id).join("module.prop")).ok();
+
+        // a: earlier staging v2, killed while staging v3
+        staging("a", "v2");
+        let a = SetAside::take(&update.join("a"), &saved_dir.join("a")).unwrap();
+        staging("a", "v3 partial");
+        drop(a);
+        // b: first staging, killed
+        let b = SetAside::take(&update.join("b"), &saved_dir.join("b")).unwrap();
+        staging("b", "v1 partial");
+        drop(b);
+        // c: still running
+        let c = SetAside::take(&update.join("c"), &saved_dir.join("c")).unwrap();
+        staging("c", "v1 in progress");
+        // d: finished normally
+        let d = SetAside::take(&update.join("d"), &saved_dir.join("d")).unwrap();
+        staging("d", "v1");
+        d.discard();
+
+        let mut got = undo_killed_installs(&update, &saved_dir);
+        got.sort_by(|x, y| x.0.cmp(&y.0));
+        let got: Vec<String> = got.iter().map(|(id, r)| format!("{id} {r:?}")).collect();
+        assert_eq!(got, ["a Undone(true)", "b Undone(false)", "c Running"]);
+        assert_eq!(prop("a").as_deref(), Some("v2"));
+        assert_eq!(prop("b"), None);
+        assert_eq!(prop("c").as_deref(), Some("v1 in progress"));
+        assert_eq!(prop("d").as_deref(), Some("v1"));
+        assert!(!saved_dir.join("a").exists());
+        assert!(!saved_dir.join(".a.install").exists());
+        assert!(saved_dir.join(".c.install").exists());
+
+        // done once: the next boot finds nothing to undo
+        drop(c);
+        let again = undo_killed_installs(&update, &saved_dir);
+        assert!(
+            matches!(again.as_slice(), [(id, KilledInstall::Undone(false))] if id == "c"),
+            "{again:?}"
+        );
     }
 }

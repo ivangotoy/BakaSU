@@ -25,7 +25,7 @@ use crate::{
     },
     assets, banner, defs,
     defs::{MODULE_DIR, MODULE_UPDATE_DIR, UPDATE_FILE_NAME},
-    staged_update::SetAside,
+    staged_update::{self, KilledInstall, SetAside},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use const_format::concatcp;
@@ -673,12 +673,46 @@ pub fn regenerate_preinit() -> Result<()> {
 
 pub fn handle_updated_modules() -> Result<()> {
     let modules_root = Path::new(MODULE_DIR);
+    // a killed install left a partial staging: undone here, never applied; a running one waits
+    let mut not_now = Vec::new();
+    for (id, result) in staged_update::undo_killed_installs(
+        Path::new(MODULE_UPDATE_DIR),
+        Path::new(defs::STAGED_UPDATE_DIR),
+    ) {
+        match result {
+            KilledInstall::Undone(restored) => {
+                warn!(
+                    "install of {id} was killed: its staging was dropped{}",
+                    if restored {
+                        ", the earlier staged update is back"
+                    } else {
+                        ""
+                    }
+                );
+                // no update is staged any more: the live module's update marker goes too
+                if !restored {
+                    let _ = std::fs::remove_file(modules_root.join(&id).join(UPDATE_FILE_NAME));
+                }
+            }
+            KilledInstall::Running => {
+                info!("install of {id} is running: its staging is not applied now");
+                not_now.push(id);
+            }
+            KilledInstall::Failed(e) => {
+                warn!("cannot undo the killed install of {id}: {e}; its staging is not applied");
+                not_now.push(id);
+            }
+        }
+    }
     foreach_module(ModuleType::Updated, |updated_module| {
         if !updated_module.is_dir() {
             return Ok(());
         }
 
         if let Some(name) = updated_module.file_name() {
+            if not_now.iter().any(|id| name == id.as_str()) {
+                return Ok(());
+            }
             let module_dir = modules_root.join(name);
             let mut disabled = false;
             let mut removed = false;
@@ -846,9 +880,7 @@ fn install_module_to_system(zip: &str) -> Result<String> {
     // an earlier staged install of this module stays pending until this one succeeds
     let earlier = SetAside::take(
         &updated_dir,
-        &Path::new(defs::WORKING_DIR)
-            .join(".staged_update")
-            .join(module_id),
+        &Path::new(defs::STAGED_UPDATE_DIR).join(module_id),
     )
     .with_context(|| format!("failed to set aside the staged install of {module_id}"))?;
     ensure_clean_dir(&updated_dir).inspect_err(|_| {
