@@ -66,12 +66,25 @@ while [ "\${1#--}" != "\$1" ]; do shift; done
 [ "\$1" = kill ] && { env > "$W/logs/kill-env"; exit 0; }
 exec "\$@"
 EOF
+# mknod is logged only; chroot logs its argv and the unpacked image it got (mode of /tmp, the
+# replaced /usr/bin/sh link), then "builds" kernelsu.ko in the tree copied into the image
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "mknod $*" >> "%s/logs/argv"\n' "$W" > "$W/bin/mknod"
+cat > "$W/bin/chroot" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "chroot \$*" >> "$W/logs/argv"
+while [ "\${1#--}" != "\$1" ]; do shift; done
+printf '%s %s\n' "\$(stat -c %a "\$1/tmp")" "\$(readlink "\$1/usr/bin/sh")" >> "$W/logs/chroot-image"
+mkdir -p "\$1/build/src/kernel" && printf 'kernelsu.ko %s\n' "\$*" > "\$1/build/src/kernel/kernelsu.ko"
+EOF
 # cargo / rustup: ksud "build" writes a file and records its environment
 cat > "$W/bin/cargo" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "cargo \$*" >> "$W/logs/argv"
-env > "$W/logs/cargo-env"
-mkdir -p target/aarch64-linux-android/release && printf 'ksud' > target/aarch64-linux-android/release/ksud
+mkdir -p target/aarch64-linux-android/release
+case " \$* " in
+    *" --package ksuinit "*) env > "$W/logs/cargo-ksuinit-env"; printf 'ksuinit' > target/aarch64-linux-android/release/ksuinit ;;
+    *) env > "$W/logs/cargo-env"; ls bin/aarch64 > "$W/logs/ksud-assets"; printf 'ksud' > target/aarch64-linux-android/release/ksud ;;
+esac
 EOF
 mkdir -p "$W/rust/cargo/bin"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "rustup $*" >> "%s/logs/argv"\n' "$W" > "$W/rust/cargo/bin/rustup"
@@ -79,6 +92,11 @@ printf '#!/usr/bin/env bash\nprintf "%%s\\n" "rustup $*" >> "%s/logs/argv"\n' "$
 SDK="$W/sdk" BT="$W/sdk/build-tools/36.0.0"
 mkdir -p "$BT" "$SDK/build-tools/9.0.0" "$SDK/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin"
 printf '#!/bin/sh\nexit 0\n' > "$SDK/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+# NDK clang: only --print-resource-dir, for the builtins archive ksuinit links
+RES="$SDK/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/21"
+mkdir -p "$RES/lib/linux" && : > "$RES/lib/linux/libclang_rt.builtins-aarch64-android.a"
+printf '#!/bin/sh\n[ "$1" = --print-resource-dir ] && echo "%s"\n' "$RES" \
+    > "$SDK/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
 for t in aapt2 apksigner zipalign; do printf '#!/bin/sh\necho "wrong build-tools" >&2; exit 1\n' > "$SDK/build-tools/9.0.0/$t"; done
 cat > "$BT/aapt2" <<'EOF'
 #!/bin/sh
@@ -141,7 +159,8 @@ git init -q "$W/u"
     && echo change >> README && git commit -q -am U1 && git push -q "$W/upstream.git" main ) || exit 1
 git clone -q "$W/upstream.git" "$W/f"
 (   cd "$W/f" && git reset -q --hard HEAD~1 \
-    && mkdir -p .forgejo .github/scripts manager userspace/ksud && touch userspace/ksud/.keep \
+    && mkdir -p .forgejo .github/scripts manager userspace/ksud/bin/aarch64 userspace/ksuinit \
+    && touch userspace/ksud/bin/aarch64/.keep userspace/ksuinit/.keep \
     && cp "$CI" "$TREE/.forgejo/apk-cert.py" .forgejo/ && cp "$TREE/.github/scripts/setup-rust-build.sh" .github/scripts/ \
     && cp "$TREE/repack_apk.py" "$TREE/repack_apk_multi.py" . \
     && { [ ! -f "$TREE/.forgejo/repack.py" ] || cp "$TREE/.forgejo/repack.py" .forgejo/; } \
@@ -160,34 +179,117 @@ B="$(git -C "$W/f" rev-parse HEAD)"; U0="$(git -C "$W/u" rev-parse HEAD~1)"; U1=
 cp -a "$W/origin.git" "$W/origin.pristine"
 fresh_origin() { rm -rf "$W/origin.git"; cp -a "$W/origin.pristine" "$W/origin.git"; }
 
+# fixture DDK images in a fake ghcr.io ($W/ghcr, files named by sha256): "good" has a /tmp 1777 and
+# an upper layer replacing the lower /usr/bin/sh link; "evil" writes through a lower layer's symlink
+mkddk() { # mkddk <registry dir> <good|evil>: prints the manifest digest
+    python3 -I - "$@" <<'PY'
+import gzip, hashlib, io, json, os, sys, tarfile
+reg, kind = sys.argv[1:3]
+os.makedirs(reg, exist_ok=True)
+def put(b):
+    h = hashlib.sha256(b).hexdigest()
+    open(os.path.join(reg, h), "wb").write(b)
+    return "sha256:" + h
+def layer(members):
+    bio = io.BytesIO()
+    with tarfile.open(fileobj=bio, mode="w") as t:
+        for name, typ, data in members:
+            ti = tarfile.TarInfo(name)
+            if typ == "dir":
+                ti.type, ti.mode = tarfile.DIRTYPE, 0o1777 if name == "tmp" else 0o755
+            elif typ == "sym":
+                ti.type, ti.linkname = tarfile.SYMTYPE, data
+            else:
+                ti.size, ti.mode = len(data), 0o755
+            t.addfile(ti, io.BytesIO(data) if typ == "file" else None)
+    b = gzip.compress(bio.getvalue(), mtime=0)
+    return {"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip", "size": len(b), "digest": put(b)}
+if kind == "good":
+    layers = [layer([("tmp", "dir", None), ("usr", "dir", None), ("usr/bin", "dir", None), ("usr/bin/sh", "sym", "dash")]),
+              layer([("usr/bin/sh", "sym", "bash"), ("opt/clang/bin/clang", "file", b"clang")])]
+else:
+    layers = [layer([("escape", "sym", "/")]), layer([("escape/x", "file", b"x")])]
+cfg = json.dumps({"architecture": "amd64", "config": {"Env": [
+    "PATH=/opt/clang/bin:/usr/bin", "CLANG_PATH=/opt/clang/bin", "KDIR=/opt/ddk/kdir/fixture"]}}).encode()
+m = {"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+     "config": {"mediaType": "application/vnd.oci.image.config.v1+json", "size": len(cfg), "digest": put(cfg)},
+     "layers": layers}
+print(put(json.dumps(m).encode()))
+PY
+}
+GOOD="$(mkddk "$W/ghcr" good)"; EVIL="$(mkddk "$W/ghcr" evil)"
+GOODL="$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["layers"][1]["digest"][7:])' "$W/ghcr/${GOOD#sha256:}")"
+# copies of the script with fixture images in place of the pinned ones (root never takes the pins
+# from the environment)
+cicopy() { # cicopy <out> <kmi@digest>...
+    local out="$1"; shift
+    python3 -I -c 'import re,sys
+s, n = re.subn(r"(?ms)^DDK_IMAGES=\".*?\"$", "DDK_IMAGES=\"" + " ".join(sys.argv[3:]) + "\"", open(sys.argv[1]).read())
+assert n == 1
+open(sys.argv[2], "w").write(s)' "$CI" "$out" "$@"
+}
+cicopy "$W/ci-good.sh" "fixture-a@$GOOD" "fixture-b@$GOOD"
+cicopy "$W/ci-evil.sh" "fixture-a@$EVIL"
+
 echo "--- build mode: environment handed to the build user, signing as root afterwards"
 # build-user stub: records its environment, writes an unsigned APK and src, and replaces every
 # helper of the workdir with a marker writer (root must run none of them afterwards)
 git clone -q "$W/origin.git" "$W/job/b1"
 cat > "$W/b1-stub" <<EOF
 #!/usr/bin/env bash
-cat /proc/\$\$/environ > "$W/logs/build-env"
-mkdir -p .ci-out && python3 -I "$HERE/make-apk.py" .ci-out/manager-unsigned.apk 735 v2 lib/arm64-v8a/libksud.so > /dev/null
-printf '%s\n%s\n' "\$BASE_SHA" "$U0" > .ci-out/src
-for f in .forgejo/manager-ci.sh .forgejo/repack.py .forgejo/apk-cert.py repack_apk.py repack_apk_multi.py; do
+printf '%s\n' "\$1" >> "$W/logs/build-modes"
+mkdir -p .ci-out
+if [ "\$1" = prepare-user ]; then
+    cat /proc/\$\$/environ > "$W/logs/build-env-prepare"
+    printf '%s\n%s\n' "\$BASE_SHA" "$U0" > .ci-out/src
+    helpers=".forgejo/repack.py .forgejo/apk-cert.py repack_apk.py repack_apk_multi.py"
+else
+    cat /proc/\$\$/environ > "$W/logs/build-env"
+    ls userspace/ksud/bin/aarch64 > "$W/logs/stub-assets"
+    python3 -I "$HERE/make-apk.py" .ci-out/manager-unsigned.apk 735 v2 lib/arm64-v8a/libksud.so > /dev/null
+    helpers=".forgejo/manager-ci.sh .forgejo/repack.py .forgejo/apk-cert.py repack_apk.py repack_apk_multi.py"
+fi
+for f in \$helpers; do
     printf '#!/usr/bin/env bash\necho ran > "$W/logs/workdir-helper-ran"\n' > "\$f"
 done
 EOF
 cp "$W/b1-stub" "$W/job/b1/.forgejo/manager-ci.sh"
 bmode() { # bmode <log name> [VAR=value ...]: build mode from the job dir $W/job on workdir b1
     local log="$1"; shift
-    rm -rf "$W/job/signed" "$W/job/b1/.ci-out"; cp "$W/b1-stub" "$W/job/b1/.forgejo/manager-ci.sh"
-    : > "$W/logs/argv"; rm -f "$W/logs/build-env" "$W/logs/kill-env" "$W/logs/ks-content" "$W/logs/ks-path"
-    ( cd "$W/job" && env "odd-name=1" CANARY_TOKEN="$(printf 'canary-%s' 7)" BASE_SHA="$B" \
+    rm -rf "$W/job/signed" "$W/job/b1/.ci-out" "$W/job/b1/userspace/ksud/bin/aarch64/"*_kernelsu.ko
+    cp "$W/b1-stub" "$W/job/b1/.forgejo/manager-ci.sh"
+    : > "$W/logs/argv"; rm -f "$W/logs/build-env" "$W/logs/build-env-prepare" "$W/logs/kill-env" "$W/logs/ks-content" \
+        "$W/logs/ks-path" "$W/logs/build-modes" "$W/logs/chroot-image" "$W/logs/stub-assets"
+    # the cache prepare-user fills (the stub does not): the fixture registry, CORRUPT=<sha256> alters one file
+    rm -rf "$W/ddkcache"; cp -a "$W/ghcr" "$W/ddkcache"; [ -z "${CORRUPT:-}" ] || printf 'x' >> "$W/ddkcache/$CORRUPT"
+    ( cd "$W/job" && env "odd-name=1" CANARY_TOKEN="$(printf 'canary-%s' 7)" BASE_SHA="$B" CI_DDK_CACHE="$W/ddkcache" \
         SIGN_KEYSTORE_B64="$(printf 'keystore' | base64)" SIGN_KEY_ALIAS=fixture SIGN_STORE_PASSWORD="$STORE_PW" \
-        SIGN_KEY_PASSWORD="$KEY_PW" ANDROID_HOME="$SDK" "$@" bash "$CI" build b1 ) > "$W/logs/$log" 2>&1
+        SIGN_KEY_PASSWORD="$KEY_PW" ANDROID_HOME="$SDK" "$@" bash "${BMCI:-$W/ci-good.sh}" build b1 ) > "$W/logs/$log" 2>&1
 }
 bmode b1; b1=$?
 names="$(tr '\0' '\n' < "$W/logs/build-env" 2>/dev/null | cut -d= -f1 | sort | tr '\n' ' ')"
-allowed=" ANDROID_HOME ANDROID_SDK_ROOT BASE_SHA GIT_HTTP_LOW_SPEED_LIMIT GIT_HTTP_LOW_SPEED_TIME GRADLE_USER_HOME HOME JAVA_HOME LANG OLDPWD PATH PWD SHLVL _ "
+allowed=" ANDROID_HOME ANDROID_SDK_ROOT BASE_SHA CI_DDK_CACHE GIT_HTTP_LOW_SPEED_LIMIT GIT_HTTP_LOW_SPEED_TIME GRADLE_USER_HOME HOME JAVA_HOME LANG OLDPWD PATH PWD SHLVL _ "
 only_allowed() { local n; for n in $names; do case "$allowed" in *" $n "*) ;; *) echo "unexpected variable $n"; return 1 ;; esac; done; }
 check "build: exits 0" '[ "$b1" = 0 ]'
 check "build: only the allowed variables reach build-user (canary dropped)" 'only_allowed && [ -n "$names" ]'
+check "build: prepare-user gets the same variables as build-user" \
+    '[ -s "$W/logs/build-env-prepare" ] && [ "$(tr "\0" "\n" < "$W/logs/build-env-prepare" | cut -d= -f1 | sort | tr "\n" " ")" = "$names" ]'
+check "build: prepare-user, a module per pinned KMI, then build-user, in that order" \
+    '[ "$(tr "\n" " " < "$W/logs/build-modes")" = "prepare-user build-user " ] \
+     && [ "$(grep -e "--clear-groups bash" -e "^setpriv --no-new-privs chroot " "$W/logs/argv" | cut -d" " -f1-3 | tr "\n" " ")" = "setpriv --reuid=1000 --regid=1000 setpriv --no-new-privs chroot setpriv --no-new-privs chroot setpriv --reuid=1000 --regid=1000 " ]'
+# the module build command is logged twice per KMI: by setpriv and by chroot
+check "build: each module built in its image as uid 1000 with upstream flags, the image environment and the fork certificate" \
+    '[ "$(grep -c -- "^setpriv --no-new-privs chroot --userspec=+1000:+1000 --groups=+1000 $W/job/ddk\.[^/]*/rootfs /usr/bin/env -i HOME=/build/home PATH=/opt/clang/bin:/usr/bin CLANG_PATH=/opt/clang/bin KDIR=/opt/ddk/kdir/fixture bash -c " "$W/logs/argv")" = 2 ] \
+     && [ "$(grep -c "CONFIG_KSU=m CONFIG_KSU_MULTI_MANAGER_SUPPORT=y CONFIG_KSU_TRACEPOINT_HOOK=y CC=clang make" "$W/logs/argv")" = 4 ] \
+     && [ "$(grep -c "llvm-strip -d kernelsu.ko lkm 0x2d5 572983b8a1be2134c6768f6505109ebe45f0796d78004a700c6d321c41e0efc8$" "$W/logs/argv")" = 4 ]'
+check "build: each module build runs with no_new_privs (setuid programs of the image give no root)" \
+    '[ "$(grep -c "^setpriv --no-new-privs chroot --userspec=+1000:+1000 " "$W/logs/argv")" = 2 ]'
+check "build: the image is unpacked with its modes, an upper layer replaces a lower symlink, /dev nodes made" \
+    '[ "$(sort -u "$W/logs/chroot-image")" = "1777 bash" ] && [ "$(grep -c "^mknod -m 0666 $W/job/ddk\.[^/]*/rootfs/dev/null c 1 3$" "$W/logs/argv")" = 2 ]'
+check "build: modules land in bin/aarch64 as <kmi>_kernelsu.ko before build-user" \
+    '[ "$(grep _kernelsu.ko "$W/logs/stub-assets" | tr "\n" " ")" = "fixture-a_kernelsu.ko fixture-b_kernelsu.ko " ] \
+     && grep -q "^kernelsu.ko " "$W/job/b1/userspace/ksud/bin/aarch64/fixture-a_kernelsu.ko"'
+check "build: the unpacked images are removed" '! ls -d "$W"/job/ddk.* >/dev/null 2>&1'
 check "build: BASE_SHA reaches build-user" 'case " $names" in *" BASE_SHA "*) true ;; *) false ;; esac'
 check "build: the signing secrets never reach the build user" \
     '[ -s "$W/logs/build-env" ] && ! tr "\0" "\n" < "$W/logs/build-env" | grep -q "^SIGN_" \
@@ -209,6 +311,15 @@ check "build: signs with a copy of the SDK's apksigner.jar taken before the buil
     'grep -q "^java -jar /" "$W/logs/argv" && ! grep -q "^java -jar $SDK" "$W/logs/argv" \
      && [ "$(grep -n -e "^java -jar" -e "clear-groups bash" "$W/logs/argv" | head -1 | cut -d: -f2 | cut -c1-7)" = "setpriv" ]'
 bmode b1-nosign SIGN_KEY_PASSWORD="$(true)"; b1n=$?
+CORRUPT="$GOODL" bmode b1-layer; b1l=$?
+check "build: a cached layer with another sha256 is refused before any module build, nothing signed" \
+    '[ "$b1l" != 0 ] && grep -q "$GOODL: sha256 differs" "$W/logs/b1-layer" && ! grep -q "^chroot " "$W/logs/argv" \
+     && [ "$(tr "\n" " " < "$W/logs/build-modes")" = "prepare-user " ] && [ ! -e "$W/job/signed/manager.apk" ] \
+     && ! ls -d "$W"/job/ddk.* >/dev/null 2>&1'
+BMCI="$W/ci-evil.sh" bmode b1-evil; b1e=$?
+check "build: an image member written through a lower layer's symlink is refused" \
+    '[ "$b1e" != 0 ] && grep -q "escape/x goes through a symlink" "$W/logs/b1-evil" && ! grep -q "^chroot " "$W/logs/argv" \
+     && ! ls -d "$W"/job/ddk.* >/dev/null 2>&1'
 check "build: missing signing setting refused by name before any build" \
     '[ "$b1n" != 0 ] && grep -q "SIGN_KEY_PASSWORD is not set" "$W/logs/b1-nosign" && [ ! -e "$W/logs/build-env" ]'
 bmode b1-badpw FIXTURE_STORE_PW=other; b1p=$?
@@ -222,10 +333,11 @@ check "build: an SDK apksigner the build user can write (no read-only mount) is 
     '[ "$b1w" != 0 ] && grep -q "the build user can write" "$W/logs/b1-rw" && ! grep -q "^apksigner sign" "$W/logs/argv" \
      && [ ! -e "$W/logs/ks-content" ] && [ ! -e "$W/logs/build-env" ]'
 
-buser() { # buser <workdir> [VAR=value ...]: build-user with fixture settings
+buser() { # buser <workdir> [VAR=value ...]: prepare-user then build-user with fixture settings
     local d="$1"; shift
-    ( cd "$W" && env BASE_SHA="$(git -C "$d" rev-parse HEAD)" CI_RUST_HOME="$W/rust" \
-        ANDROID_HOME="$SDK" GRADLE_USER_HOME="$W/gradle" "$@" bash "$CI" build-user "$d" )
+    ( cd "$W" && env BASE_SHA="$(git -C "$d" rev-parse HEAD)" CI_RUST_HOME="$W/rust" FAKE_GHCR="$W/ghcr" \
+        CI_DDK_CACHE="$W/dc-$(basename "$d")" ANDROID_HOME="$SDK" GRADLE_USER_HOME="$W/gradle" "$@" \
+        bash -c 'bash "$1" prepare-user "$2" && bash "$1" build-user "$2"' _ "$W/ci-good.sh" "$d" )
 }
 echo "--- build-user mode (upstream ahead: refused)"
 git clone -q "$W/origin.git" "$W/b2"
@@ -255,6 +367,23 @@ check "build-user: only the arm64-v8a APK is repacked" \
     '[ "$(find "$W/b3/manager/app/build/outputs/apk/release" -name "*.apk" | wc -l)" = 1 ]'
 check "build-user: never signs (no apksigner, no signing setting needed)" '! grep -q "^apksigner" "$W/logs/argv"'
 check "build-user: no manager.apk left in .ci-out" '[ ! -e "$O/manager.apk" ]'
+check "prepare-user: the pinned images are fetched into the cache, every file by its sha256" \
+    '[ "$(ls "$W/dc-b3" | wc -l)" = 4 ] && for f in "$W"/dc-b3/*; do [ "$(sha256sum < "$f" | cut -d" " -f1)" = "$(basename "$f")" ] || exit 1; done'
+check "build-user: ksuinit built static with upstream flags, in bin/aarch64 before ksud is built" \
+    'grep -q "^RUSTFLAGS=-C target-feature=+crt-static -C link-arg=-Wl,-z,max-page-size=16384 .*libclang_rt.builtins-aarch64-android.a$" "$W/logs/cargo-ksuinit-env" \
+     && ! grep -q "^RUSTFLAGS=" "$W/logs/cargo-env" && grep -qx ksuinit "$W/logs/ksud-assets" \
+     && [ "$(cat "$W/b3/userspace/ksud/bin/aarch64/ksuinit")" = ksuinit ] \
+     && [ "$(grep "^cargo " "$W/logs/argv" | cut -d" " -f3-6 | tr "\n" "|")" = "build --locked --package ksuinit|build --locked --release --target|" ]'
+: > "$W/logs/argv"
+( cd "$W" && env BASE_SHA="$B3" FAKE_GHCR="$W/ghcr" CI_DDK_CACHE="$W/dc-b3" bash "$W/ci-good.sh" prepare-user "$W/b3" ) > "$W/logs/b3-again" 2>&1
+b3a=$?
+check "prepare-user: cached files are not fetched again" '[ "$b3a" = 0 ] && ! grep -q "ghcr.io/v2" "$W/logs/argv"'
+git clone -q "$W/b3" "$W/b6"
+( cd "$W" && env BASE_SHA="$B3" FAKE_GHCR="$W/ghcr" FAKE_GHCR_CORRUPT="$GOODL" CI_DDK_CACHE="$W/dc-b6" \
+    bash "$W/ci-good.sh" prepare-user "$W/b6" ) > "$W/logs/b6" 2>&1
+b6=$?
+check "prepare-user: a registry file with another sha256 is refused and not cached" \
+    '[ "$b6" != 0 ] && grep -q "sha256:$GOODL: sha256 differs" "$W/logs/b6" && [ ! -e "$W/dc-b6/$GOODL" ] && [ ! -e "$W/dc-b6/$GOODL.part" ]'
 
 echo "--- build-user mode: rustup-init download into an empty rust home"
 git clone -q "$W/b3" "$W/b5"

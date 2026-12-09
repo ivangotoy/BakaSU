@@ -8,7 +8,9 @@ State: releases.json, tags.json, assets/<id>. Fault injection (environment):
   FAKE_LOSE_REPLY="<METHOD> <path suffix>"  apply that request, then fail as if the reply was lost
   FAKE_CORRUPT_DOWNLOAD=1                   attachment downloads return other bytes
   FAKE_ASSET_URL=<url>                      browser_download_url to report
-  FAKE_RUSTUP_INIT=<file>                   bytes served for a static.rust-lang.org download"""
+  FAKE_RUSTUP_INIT=<file>                   bytes served for a static.rust-lang.org download
+  FAKE_GHCR=<dir>                           ghcr.io registry: token, manifests and blobs by sha256
+  FAKE_GHCR_CORRUPT=<sha256 hex>            that registry blob is served with other bytes"""
 import json
 import os
 import re
@@ -59,6 +61,23 @@ while i < len(argv):
 server = os.environ["FAKE_SERVER_URL"]
 if (url or "").startswith("https://static.rust-lang.org/"):  # rustup-init download: $FAKE_RUSTUP_INIT bytes
     open(out, "wb").write(open(os.environ["FAKE_RUSTUP_INIT"], "rb").read())
+    sys.exit(0)
+if (url or "").startswith("https://ghcr.io/"):  # fake registry: blobs named by sha256 in $FAKE_GHCR
+    if url.startswith("https://ghcr.io/token?"):
+        sys.stdout.write(json.dumps({"token": "ghcr-fixture"}))
+        sys.exit(0)
+    bearer = [line for h in headers if h.startswith("@") for line in open(h[1:])]
+    m = re.fullmatch(r"https://ghcr\.io/v2/[^/]+/[^/]+/(manifests|blobs)/sha256:([0-9a-f]{64})", url)
+    if bearer != ["Authorization: Bearer ghcr-fixture\n"] or not m:
+        sys.stderr.write("fake-curl: bad ghcr request\n")
+        sys.exit(22)
+    p = os.path.join(os.environ["FAKE_GHCR"], m.group(2))
+    if not os.path.exists(p):
+        sys.exit(22)
+    body = open(p, "rb").read()
+    if os.environ.get("FAKE_GHCR_CORRUPT") == m.group(2):
+        body = b"other" + body
+    open(out, "wb").write(body)
     sys.exit(0)
 auth = None
 for h in headers:

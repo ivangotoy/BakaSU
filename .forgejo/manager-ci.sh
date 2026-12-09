@@ -2,22 +2,30 @@
 # BakaSU fork: manager APK release pipeline (workflow: .forgejo/workflows/manager-release.yml).
 #
 #   manager-ci.sh build <workdir>       root in the job container: hands the tree to an
-#                                       unprivileged user with a scrubbed environment and runs
-#                                       build-user as that user, kills that user's processes, then
-#                                       signs the APK with the fork key -> ./signed/manager.apk
-#   manager-ci.sh build-user <workdir>  unprivileged: refuse when upstream main has commits that are
-#                                       not in the built commit, build ksud (arm64), build the
-#                                       release APK with Gradle, repack it with ksud and zipalign
-#                                       it, unsigned -> $OUT/manager-unsigned.apk
+#                                       unprivileged user with a scrubbed environment, runs
+#                                       prepare-user as that user, builds kernelsu.ko for every KMI
+#                                       in its DDK image (unpacked by root, built by that user in a
+#                                       chroot), runs build-user as that user, kills that user's
+#                                       processes, then signs the APK with the fork key
+#                                       -> ./signed/manager.apk
+#   manager-ci.sh prepare-user <workdir> unprivileged: refuse when upstream main has commits that
+#                                       are not in the built commit, fetch the pinned DDK images
+#                                       into the cache
+#   manager-ci.sh build-user <workdir>  unprivileged: build ksuinit and ksud (arm64, with ksuinit
+#                                       and the kernelsu.ko of every KMI embedded), build the release
+#                                       APK with Gradle, repack it with ksud and zipalign it,
+#                                       unsigned -> $OUT/manager-unsigned.apk
 #   manager-ci.sh sign <workdir>        $OUT/manager-unsigned.apk -> $OUT/manager.apk with the fork
 #                                       key (checks without root; a release signs in build mode)
 #   manager-ci.sh release <workdir>     forge token: draft release -> upload -> download back and
 #                                       compare sha256 -> publish
 #
-# Only arm64-v8a is built and released (ksud for one target, no LKM, no ksuinit: for kernels
-# with KernelSU built in). Upstream is merged and reviewed in main before a release, never by
-# the release itself. The release step runs this script as fetched from the dispatched
-# commit, never the copy in the build workspace. A failure before publish deletes the draft.
+# Only arm64-v8a is built and released: ksud for one target, with ksuinit and an arm64
+# kernelsu.ko for every KMI of upstream build-lkm.yml embedded (LKM patching of boot/init_boot
+# images, also after an OTA); the modules accept the manager signed with the fork key. Upstream
+# is merged and reviewed in main before a release, never by the release itself. The release step
+# runs this script as fetched from the dispatched commit, never the copy in the build workspace.
+# A failure before publish deletes the draft.
 set -euo pipefail
 export GIT_HTTP_LOW_SPEED_LIMIT="${GIT_HTTP_LOW_SPEED_LIMIT:-1024}" GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-60}"
 
@@ -33,6 +41,25 @@ ABI=arm64-v8a
 NDK_VERSION=29.0.14206865
 BUILD_UID=1000
 OUT="$WORK/.ci-out"
+# kernelsu.ko: upstream ddk-lkm.yml (arm64, ddk_release 20260828) for every KMI of build-lkm.yml,
+# in ghcr.io/ylarod/ddk-min:<kmi>-20260828 pinned by manifest digest
+DDK_REPO=ylarod/ddk-min
+DDK_IMAGES="
+android12-5.10@sha256:272ada1e61c525116032246df2a790d1ccec1804b7a9e0b09203c5e650dcb78e
+android13-5.10@sha256:e5ce038ba38408ad26aae1f2622cfb44dfbf6634b025bf197aa08beac0794f5b
+android13-5.15@sha256:9e68cd9fcab748584755d31ba88ef134efc938dbde17f258c2652315f6cd81cd
+android14-5.15@sha256:bbf697a8fe995704268eef710921c9d2ea4f146954690d7ea97887f3a4014a6a
+android14-6.1@sha256:1dd6ac340b627a90a4031d6d0df6b129d8cc949b139fb56032c898f023d3d5d3
+android15-6.6@sha256:51159bc935c75a282fc65bc87e02f16bd098d1cdf55dc558c4fdd0fcf7a132e2
+android16-6.12@sha256:fd3ec5cc71d7f2716212e9df8d5674a9afe68fb769282fcac87b83f207f949ee
+android17-6.18@sha256:fb8b66200bf402cf65a751060fc1aa29524b9fa8840feef16c7b196a4f3f0e6e
+"
+# image layers are cached here between runs (the runner mounts /ci/gradle)
+DDK_CACHE="${CI_DDK_CACHE:-/ci/gradle/ddk}"
+# the fork manager's signing certificate as kernel/manager/apk_sign.c checks it (DER size, sha256;
+# the release body prints the same values): the modules accept a manager signed with it
+MANAGER_CERT_SIZE=725
+MANAGER_CERT_SHA256=572983b8a1be2134c6768f6505109ebe45f0796d78004a700c6d321c41e0efc8
 
 log() { printf '==> %s\n' "$*" >&2; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -44,7 +71,7 @@ build_tool() { printf '%s\n' "${ANDROID_HOME:-/opt/android-sdk}"/build-tools/*/"
 # build results are data owned by the build user: regular files only, checked before use
 regular() { [ -f "$1" ] && [ ! -L "$1" ] || die "$1 is not a regular file"; }
 # as_build <command>: run as the build user with only PATH in the environment (as root), else as
-# the caller (sign mode without root); used for read-only probes only
+# the caller (sign mode without root); used for probes and copies root must not make itself
 as_build() {
     if [ "$(id -u)" = 0 ]; then env -i PATH="$PATH" setpriv --reuid="$BUILD_UID" --regid="$BUILD_UID" --clear-groups "$@"
     else env -i PATH="$PATH" "$@"; fi
@@ -80,6 +107,138 @@ sign_apk() {
     [ "$rc" = 0 ] || die "apksigner sign failed"
     java -jar "$jar" verify "$out" || die "apksigner verify failed"
 }
+# ddk_parts <manifest file> <digest>: the config digest and the layer digests of a cached image
+# manifest, after checking that the file has that digest
+ddk_parts() {
+    python3 -I -c 'import hashlib,json,re,sys
+b = open(sys.argv[1], "rb").read()
+if "sha256:" + hashlib.sha256(b).hexdigest() != sys.argv[2]: sys.exit(f"manifest {sys.argv[2]} differs")
+m = json.loads(b)
+for d in [m["config"]["digest"]] + [l["digest"] for l in m["layers"]]:
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", d): sys.exit(f"bad digest in {sys.argv[2]}")
+    print(d)' "$1" "$2"
+}
+# ddk_fetch: (build user) every pinned DDK image (manifest, config, layers) into $DDK_CACHE, each
+# file checked against its digest; files already there with the right digest are kept
+ddk_fetch() {
+    local e digest d parts token hdr
+    mkdir -p "$DDK_CACHE"
+    token="$(curl -fsS --connect-timeout 30 --max-time 120 --retry 3 \
+        "https://ghcr.io/token?scope=repository:$DDK_REPO:pull" | jget token)" || die "no ghcr.io pull token"
+    hdr="$(umask 077; mktemp)"
+    (umask 077; printf 'Authorization: Bearer %s\n' "$token" > "$hdr")
+    for e in $DDK_IMAGES; do
+        digest="${e#*@}"
+        ddk_blob "$hdr" manifests "$digest"
+        parts="$(ddk_parts "$DDK_CACHE/${digest#sha256:}" "$digest")" || die "bad manifest $digest"
+        for d in $parts; do ddk_blob "$hdr" blobs "$d"; done
+    done
+    rm -f "$hdr"
+}
+ddk_blob() { # ddk_blob <header file> <manifests|blobs> <digest>
+    local f="$DDK_CACHE/${3#sha256:}"
+    [ -f "$f" ] && [ "$(sha "$f")" = "${3#sha256:}" ] && return 0
+    log "fetching $DDK_REPO $2 $3"
+    curl -fsSL --connect-timeout 30 --max-time 3600 --retry 3 -H "@$1" -o "$f.part" \
+        -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+        "https://ghcr.io/v2/$DDK_REPO/$2/$3"
+    [ "$(sha "$f.part")" = "${3#sha256:}" ] || { rm -f "$f.part"; die "$DDK_REPO $3: sha256 differs"; }
+    mv -f "$f.part" "$f"
+}
+# ddk_rootfs <manifest digest> <dir> <env file>: (root) unpack the cached image into <dir> (modes
+# and owners kept, as docker does) and write its environment (NUL-separated) to <env file>. The
+# cache belongs to the build user: every file is hashed in the same read that unpacks it. Refused
+# (the pinned images have none): absolute or .. paths, a path or hard link through a symlink,
+# device nodes, whiteouts.
+ddk_rootfs() {
+    python3 -I -c 'import hashlib,json,os,re,sys,tarfile
+cache, digest, root, envf = sys.argv[1:5]
+def path(d):
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", d): sys.exit(f"bad digest {d}")
+    return os.path.join(cache, d[7:])
+def verified(d):
+    b = open(path(d), "rb").read()
+    if hashlib.sha256(b).hexdigest() != d[7:]: sys.exit(f"{d}: sha256 differs")
+    return b
+def inside(d, name):
+    n = os.path.normpath(name)
+    if n.startswith(("/", "..")): sys.exit(f"{d}: {name} leaves the image")
+    parts = n.split("/")
+    for i in range(1, len(parts)):
+        if os.path.islink(os.path.join(root, *parts[:i])): sys.exit(f"{d}: {name} goes through a symlink")
+    return os.path.join(root, n)
+class Hashed:
+    def __init__(self, f): self.f, self.h = f, hashlib.sha256()
+    def read(self, n=-1):
+        b = self.f.read(n); self.h.update(b); return b
+m = json.loads(verified(digest))
+env = json.loads(verified(m["config"]["digest"]))["config"].get("Env") or []
+for layer in m["layers"]:
+    d = layer["digest"]
+    with open(path(d), "rb") as f:
+        r = Hashed(f)
+        with tarfile.open(fileobj=r, mode="r|gz") as t:
+            for x in t:
+                target = inside(d, x.name)
+                if x.islnk(): inside(d, x.linkname)
+                if os.path.basename(x.name).startswith(".wh.") or x.ischr() or x.isblk() or x.isfifo():
+                    sys.exit(f"{d}: {x.name}: whiteouts and device nodes are not supported")
+                # a member replaces a file or symlink of a lower layer (never writes through it)
+                if os.path.islink(target) or (os.path.lexists(target) and not os.path.isdir(target)): os.unlink(target)
+                t.extract(x, root, filter="fully_trusted", numeric_owner=True)
+        while r.read(1 << 20): pass
+        if r.h.hexdigest() != d[7:]: sys.exit(f"{d}: sha256 differs")
+with open(envf, "w") as o:
+    for e in env: o.write(e + "\0")' "$DDK_CACHE" "$1" "$2" "$3"
+}
+# lkm_build <kmi> <manifest digest>: (root) kernelsu.ko for <kmi> as upstream ddk-lkm.yml builds it,
+# accepting the fork manager -> $WORK/userspace/ksud/bin/aarch64/<kmi>_kernelsu.ko. Root unpacks
+# the image and adds /dev nodes; the tree goes in, the build runs (chroot, image environment) and
+# the module comes out as the build user. Root never writes into $WORK.
+lkm_build() {
+    local kmi="$1" R="$DDK_DIR/rootfs" env=()
+    log "building kernelsu.ko for $kmi in $DDK_REPO@$2"
+    rm -rf "$R"; mkdir -m 0755 "$R"
+    ddk_rootfs "$2" "$R" "$DDK_DIR/env" || die "cannot unpack $DDK_REPO@$2"
+    mapfile -d '' -t env < "$DDK_DIR/env"
+    [ -d "$R/dev" ] && [ ! -L "$R/dev" ] || mkdir -m 0755 "$R/dev"
+    rm -f "$R/dev/null" "$R/dev/zero" "$R/dev/urandom"
+    { mknod -m 0666 "$R/dev/null" c 1 3 && mknod -m 0666 "$R/dev/zero" c 1 5 && mknod -m 0666 "$R/dev/urandom" c 1 9; } \
+        || die "cannot create /dev nodes in the $kmi image"
+    mkdir -m 0755 "$R/build"; chown "$BUILD_UID:$BUILD_UID" "$R/build"
+    as_build cp -a "$WORK/." "$R/build/src" || die "cannot copy the tree into the $kmi image"
+    # without /proc, $ORIGIN does not resolve: the image's clang finds its libraries by LD_LIBRARY_PATH
+    # no_new_privs: the image's setuid programs (su, mount, ...) never give the build user root back
+    # shellcheck disable=SC2016
+    setpriv --no-new-privs chroot --userspec="+$BUILD_UID:+$BUILD_UID" --groups="+$BUILD_UID" "$R" /usr/bin/env -i HOME=/build/home "${env[@]}" \
+        bash -c 'set -e; : "${CLANG_PATH:?}"; export LD_LIBRARY_PATH="$CLANG_PATH/../lib64:$CLANG_PATH/../lib/x86_64-unknown-linux-gnu:$CLANG_PATH/../lib"
+            cd /build/src/kernel; git update-index -q --refresh || true
+            CONFIG_KSU=m CONFIG_KSU_MULTI_MANAGER_SUPPORT=y CONFIG_KSU_TRACEPOINT_HOOK=y CC=clang make \
+                KSU_EXPECTED_SIZE="$1" KSU_EXPECTED_HASH="$2"
+            llvm-strip -d kernelsu.ko' lkm "$(printf '0x%x' "$MANAGER_CERT_SIZE")" "$MANAGER_CERT_SHA256" >&2 \
+        || die "kernelsu.ko for $kmi failed"
+    as_build cp "$R/build/src/kernel/kernelsu.ko" "$WORK/userspace/ksud/bin/aarch64/${kmi}_kernelsu.ko" \
+        || die "cannot copy kernelsu.ko for $kmi"
+    rm -rf "$R"
+}
+# run_build_user <mode>: (root) this script of $WORK in <mode> as the build user, which gets
+# exactly the variables below (never the signing secrets): everything else is un-exported, and
+# env(1) drops what bash cannot.
+run_build_user() {
+    (   keep=" PATH JAVA_HOME BASE_SHA GIT_HTTP_LOW_SPEED_LIMIT GIT_HTTP_LOW_SPEED_TIME "
+        drop=()
+        for v in $(compgen -e); do
+            case "$keep" in *" $v "*) ;; *) export -n "${v?}" 2>/dev/null || drop+=(-u "$v") ;; esac
+        done
+        while IFS= read -r -d '' e; do
+            [[ "${e%%=*}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || drop+=(-u "${e%%=*}")
+        done < "/proc/$BASHPID/environ"
+        export PATH HOME="$WORK/.ci-home" LANG=C.UTF-8 GRADLE_USER_HOME=/ci/gradle CI_DDK_CACHE="$DDK_CACHE" \
+            JAVA_HOME="${JAVA_HOME:-}" ANDROID_HOME=/opt/android-sdk ANDROID_SDK_ROOT=/opt/android-sdk
+        exec env ${drop[@]+"${drop[@]}"} setpriv --reuid="$BUILD_UID" --regid="$BUILD_UID" --clear-groups \
+            bash "$WORK/.forgejo/manager-ci.sh" "$1" "$WORK"
+    )
+}
 need_sign_settings() {
     local v
     for v in SIGN_KEYSTORE_B64 SIGN_KEY_ALIAS SIGN_STORE_PASSWORD SIGN_KEY_PASSWORD; do
@@ -87,7 +246,7 @@ need_sign_settings() {
     done
 }
 
-if [ "$MODE" = build-user ]; then
+if [ "$MODE" = prepare-user ]; then
     cd "$WORK"
     BASE_SHA="${BASE_SHA:-$(git rev-parse HEAD)}"
     rm -rf "$OUT"; mkdir -p "$OUT"
@@ -104,8 +263,16 @@ if [ "$MODE" = build-user ]; then
     # upstream code is shipped only after it was merged and reviewed in main: no merge here
     git merge-base --is-ancestor "$UP_SHA" HEAD \
         || die "upstream has new commits: merge and review them in main first (upstream $UPSTREAM_BRANCH $UP_SHA)"
-    SRC_SHA="$BASE_SHA"
-    printf '%s\n%s\n' "$SRC_SHA" "$UP_SHA" > "$OUT/src"
+    printf '%s\n%s\n' "$BASE_SHA" "$UP_SHA" > "$OUT/src"
+    ddk_fetch
+    exit 0
+fi
+
+if [ "$MODE" = build-user ]; then
+    cd "$WORK"
+    # written by prepare-user (the tree is at that commit, with upstream's tags)
+    SRC_SHA="$(sed -n 1p "$OUT/src")"
+    [[ "$SRC_SHA" =~ ^[0-9a-f]{40}$ ]] || die "run prepare-user first"
 
     # Rust: pinned rustup + nightly in a mounted cache dir, never in the image
     RUST_HOME="${CI_RUST_HOME:-/ci/gradle/rust}"
@@ -126,10 +293,23 @@ if [ "$MODE" = build-user ]; then
     rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal >&2
     rustup target add --toolchain "$RUST_TOOLCHAIN" "$KSUD_TARGET" >&2
 
-    # ksud (upstream .github/workflows/ksud.yml, without cargo-ndk: same NDK clang env)
     export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
     [ -d "$ANDROID_NDK_HOME" ] || die "NDK $NDK_VERSION not in $ANDROID_HOME/ndk"
     export LIBCLANG_PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/lib"
+
+    # ksuinit (upstream .github/workflows/ksuinit.yml build-aarch64), embedded by ksud next to the
+    # kernelsu.ko files root built from this tree
+    log "building ksuinit for $KSUD_TARGET with $RUST_TOOLCHAIN"
+    (   # shellcheck source=/dev/null
+        . .github/scripts/setup-rust-build.sh "$KSUD_TARGET" 26
+        BUILTINS="$("$CLANG_PATH" --print-resource-dir)/lib/linux/libclang_rt.builtins-aarch64-android.a"
+        [ -f "$BUILTINS" ] || die "$BUILTINS not found"
+        export RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wno-unused-command-line-argument -C link-arg=$BUILTINS"
+        cd userspace/ksuinit && cargo "+$RUST_TOOLCHAIN" build --locked --package ksuinit --target "$KSUD_TARGET" --release >&2
+    )
+    cp -f "userspace/ksuinit/target/$KSUD_TARGET/release/ksuinit" userspace/ksud/bin/aarch64/ksuinit
+
+    # ksud (upstream .github/workflows/ksud.yml, without cargo-ndk: same NDK clang env)
     # shellcheck source=/dev/null
     . .github/scripts/setup-rust-build.sh "$KSUD_TARGET" 26
     log "building ksud for $KSUD_TARGET with $RUST_TOOLCHAIN"
@@ -172,28 +352,19 @@ if [ "$MODE" = build ]; then
     JOB="$(pwd)" SIGNED="$(pwd)/signed"
     case "$SIGNED/" in "$WORK"/*) die "run build mode from outside $WORK" ;; esac
     # the signer is copied before the build: nothing the build runs can replace the copy
-    SIGNER_DIR="$(umask 077; mktemp -d)"
-    trap 'rm -rf "$SIGNER_DIR"' EXIT
+    SIGNER_DIR="$(umask 077; mktemp -d)" DDK_DIR=""
+    trap 'rm -rf "$SIGNER_DIR" ${DDK_DIR:+"$DDK_DIR"}' EXIT
     JAR="$(snapshot_signer "$SIGNER_DIR")"
     cd "$WORK"
     mkdir -p "$WORK/.ci-home"
     chown -R "$BUILD_UID:$BUILD_UID" "$WORK"
     log "building $BASE_SHA as uid $BUILD_UID"
-    # The build user gets exactly the variables below (never the signing secrets): un-export
-    # everything else, and let env(1) drop what bash cannot.
-    (   keep=" PATH JAVA_HOME BASE_SHA GIT_HTTP_LOW_SPEED_LIMIT GIT_HTTP_LOW_SPEED_TIME "
-        drop=()
-        for v in $(compgen -e); do
-            case "$keep" in *" $v "*) ;; *) export -n "${v?}" 2>/dev/null || drop+=(-u "$v") ;; esac
-        done
-        while IFS= read -r -d '' e; do
-            [[ "${e%%=*}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || drop+=(-u "${e%%=*}")
-        done < "/proc/$BASHPID/environ"
-        export PATH HOME="$WORK/.ci-home" LANG=C.UTF-8 GRADLE_USER_HOME=/ci/gradle \
-            JAVA_HOME="${JAVA_HOME:-}" ANDROID_HOME=/opt/android-sdk ANDROID_SDK_ROOT=/opt/android-sdk
-        exec env ${drop[@]+"${drop[@]}"} setpriv --reuid="$BUILD_UID" --regid="$BUILD_UID" --clear-groups \
-            bash "$WORK/.forgejo/manager-ci.sh" build-user "$WORK"
-    ) || die "build failed"
+    run_build_user prepare-user || die "build failed"
+    # kernelsu.ko of every KMI, built from this tree before ksud embeds them
+    DDK_DIR="$(mktemp -d "$JOB/ddk.XXXXXX")"; chmod 0755 "$DDK_DIR"
+    for e in $DDK_IMAGES; do lkm_build "${e%%@*}" "${e#*@}"; done
+    rm -rf "$DDK_DIR"
+    run_build_user build-user || die "build failed"
     # always through setpriv (never a bare kill): only the build uid's processes, empty environment
     env -i PATH="$PATH" setpriv --reuid="$BUILD_UID" --regid="$BUILD_UID" --clear-groups kill -9 -1 2>/dev/null || true
     log "build done, signing as $(id -un)"
