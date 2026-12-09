@@ -298,8 +298,12 @@ if [ "$MODE" = prepare-user ]; then
     # fork release tags (<version>-ciN) must never become the next versionName
     git tag -l '*-ci[0-9]*' | xargs -r git tag -d >/dev/null
     # upstream code is shipped only after it was merged and reviewed in main: no merge here
-    git merge-base --is-ancestor "$UP_SHA" HEAD \
-        || die "upstream has new commits: merge and review them in main first (upstream $UPSTREAM_BRANCH $UP_SHA)"
+    if ! git merge-base --is-ancestor "$UP_SHA" HEAD; then
+        # what to merge and review (upstream subjects: control characters dropped)
+        log "upstream $UPSTREAM_BRANCH has $(git rev-list --count HEAD..refs/ci/upstream) commit(s) not in $BASE_SHA (newest first, at most 20):"
+        git log -n 20 --format='    %h %s' HEAD..refs/ci/upstream | tr -d '\001-\010\013-\037\177' >&2 || true
+        die "upstream has new commits: merge and review them in main first (upstream $UPSTREAM_BRANCH $UP_SHA)"
+    fi
     printf '%s\n%s\n' "$BASE_SHA" "$UP_SHA" > "$OUT/src"
     ddk_fetch
     exit 0

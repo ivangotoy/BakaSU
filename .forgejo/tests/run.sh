@@ -360,6 +360,9 @@ check "build-user: upstream commits not in the built commit refused before any b
     '[ "$b2" != 0 ] && grep -q "upstream has new commits: merge and review them in main first" "$W/logs/b2" \
      && [ "$(git -C "$W/b2" rev-parse HEAD)" = "$B" ] && [ ! -e "$W/b2/.ci-out/manager-unsigned.apk" ] \
      && ! grep -qE "^(cargo|gradlew|rustup) " "$W/logs/argv"'
+check "build-user: the refusal lists the upstream commits to merge" \
+    'grep -qF "upstream main has 1 commit(s) not in $B (newest first, at most 20):" "$W/logs/b2" \
+     && grep -qx "    ${U1:0:7} U1" "$W/logs/b2"'
 
 echo "--- build-user mode (upstream already merged)"
 git clone -q "$W/origin.git" "$W/b3"
