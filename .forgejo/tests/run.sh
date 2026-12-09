@@ -419,6 +419,22 @@ check "prepare-user: a KMI list in build-lkm.yml other than the pinned images is
 ddkcase b9 "$REL" fixture-b fixture-a; b9=$?
 check "prepare-user: workflows matching the pins (KMIs in any order) pass the check" '[ "$b9" = 0 ]'
 
+echo "--- ddk-pins.sh: pins for a DDK release, from the registry"
+mkdir -p "$W/ghcr-tags" "$W/pins/.github/workflows"
+for k in fixture-a fixture-b; do printf '%s\n' "${GOOD#sha256:}" > "$W/ghcr-tags/$k-20261202"; done
+mkwf "$W/pins" 20261202 fixture-a fixture-b
+: > "$W/logs/argv"
+( cd "$W" && env FAKE_GHCR="$W/ghcr" FAKE_GHCR_TAGS="$W/ghcr-tags" bash "$TREE/.forgejo/ddk-pins.sh" 20261202 "$W/pins" ) \
+    > "$W/logs/pins" 2> "$W/logs/pins.err"; pins=$?
+check "ddk-pins.sh: prints the pin lines of manager-ci.sh for each KMI of build-lkm.yml" \
+    '[ "$pins" = 0 ] && [ "$(cat "$W/logs/pins")" = "$(printf "DDK_RELEASE=20261202\nDDK_REPO=ylarod/ddk-min\nDDK_IMAGES=\"\nfixture-a@%s\nfixture-b@%s\n\"" "$GOOD" "$GOOD")" ] \
+     && grep -q "^curl .*ghcr.io/v2/ylarod/ddk-min/manifests/fixture-b-20261202$" "$W/logs/argv"'
+mkwf "$W/pins" 20261202 fixture-a fixture-c
+( cd "$W" && env FAKE_GHCR="$W/ghcr" FAKE_GHCR_TAGS="$W/ghcr-tags" bash "$TREE/.forgejo/ddk-pins.sh" 20261202 "$W/pins" ) \
+    > "$W/logs/pins-missing" 2>&1; pinsm=$?
+check "ddk-pins.sh: a KMI without an image for the release fails, naming it" \
+    '[ "$pinsm" != 0 ] && grep -q "no image ylarod/ddk-min:fixture-c-20261202" "$W/logs/pins-missing" && ! grep -q "^DDK_IMAGES" "$W/logs/pins-missing"'
+
 echo "--- build-user mode: rustup-init download into an empty rust home"
 git clone -q "$W/b3" "$W/b5"
 printf '#!/bin/sh\necho ran > "%s/logs/rustup-init-ran"\n' "$W" > "$W/rustup-init.other"

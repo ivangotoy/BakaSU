@@ -124,7 +124,7 @@ for d in [m["config"]["digest"]] + [l["digest"] for l in m["layers"]]:
 # ddk_release default of ddk-lkm.yml and the kmi list of build-lkm.yml's matrix
 ddk_check() {
     python3 -I - "$DDK_RELEASE" "$DDK_IMAGES" .github/workflows/ddk-lkm.yml .github/workflows/build-lkm.yml <<'PY' \
-        || die "the DDK pins (DDK_RELEASE, DDK_IMAGES in .forgejo/manager-ci.sh) do not match upstream's DDK workflows: update them"
+        || die "the DDK pins (DDK_RELEASE, DDK_IMAGES in .forgejo/manager-ci.sh) do not match upstream's DDK workflows: update them (.forgejo/ddk-pins.sh <ddk_release> prints them)"
 import re, sys
 rel, images, ddk, lkm = sys.argv[1:5]
 def block(path, key):
