@@ -528,7 +528,15 @@ class KsuCliRepository(context: Context) {
 
     fun reboot(reason: String = "") {
         if (reason == "soft_reboot") {
-            execKsud("soft-reboot", newShell = true, globalMnt = true)
+            // ksud refuses a soft reboot while a module install runs: the caller shows its message
+            val result = withNewRootShell(globalMnt = true) {
+                newJob().add("${getKsuDaemonPath()} soft-reboot").to(ArrayList(), ArrayList()).exec()
+            }
+            check(result.isSuccess) {
+                val err = result.err.filter { it.isNotBlank() }
+                err.firstOrNull { it.startsWith("Error:") } ?: err.lastOrNull()
+                    ?: "ksud soft-reboot failed (exit ${result.code})"
+            }
             return
         }
         val shell = getRootShell()
