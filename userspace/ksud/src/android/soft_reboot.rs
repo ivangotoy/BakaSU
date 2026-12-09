@@ -2,6 +2,7 @@ use std::{
     fs::File,
     io::Write,
     os::fd::{AsRawFd, OwnedFd},
+    path::Path,
     process::{Child, Command},
     time::{Duration, Instant},
 };
@@ -157,6 +158,13 @@ pub fn soft_reboot() -> Result<()> {
         return Ok(());
     }
 
+    // post-fs-data makes every staged module update live: refused while an install stages one
+    // (exit status non-zero), and no install starts until post-fs-data has handled them. The
+    // lock fd is inherited by the daemon below and closed on exec of anything it runs.
+    utils::ensure_dir_exists(defs::WORKING_DIR)?;
+    let install_lock =
+        crate::file_lock::lock_for_soft_reboot(Path::new(defs::MODULE_INSTALL_LOCK_PATH))?;
+
     utils::daemonize_with(true, || -> Result<()> {
         switch_mnt_ns(1)?;
         chdir("/")?;
@@ -206,6 +214,7 @@ pub fn soft_reboot() -> Result<()> {
 
     info!("post-fs-data");
     on_post_fs_data()?;
+    drop(install_lock);
     info!("start");
     let status = Command::new("start").status().context("start failed")?;
     if !status.success() {

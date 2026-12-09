@@ -22,6 +22,16 @@ pub fn try_lock_exclusive(path: &Path) -> io::Result<Option<File>> {
     }
 }
 
+/// The module install lock (`path`) for a soft reboot, which makes every staged module update
+/// live: held, no install can start until the returned file is dropped; an install that holds
+/// it now is refused, because its partial staging would go live.
+pub fn lock_for_soft_reboot(path: &Path) -> anyhow::Result<File> {
+    use anyhow::Context;
+    try_lock_exclusive(path)
+        .with_context(|| format!("failed to lock {}", path.display()))?
+        .context("a module install is running; soft reboot refused, retry when it has finished")
+}
+
 /// Takes an exclusive flock on `path` (created 0600 with its directory if missing), waiting for
 /// another holder: read-modify-write updates by concurrent ksud processes run one after the other.
 /// The lock lasts until the returned file is dropped.
@@ -42,7 +52,7 @@ pub fn lock_exclusive(path: &Path) -> io::Result<File> {
 
 #[cfg(test)]
 mod tests {
-    use super::{lock_exclusive, try_lock_exclusive};
+    use super::{lock_exclusive, lock_for_soft_reboot, try_lock_exclusive};
     use std::{fs, io::Write, path::Path, thread, time::Duration};
 
     #[test]
@@ -55,6 +65,28 @@ mod tests {
         assert!(try_lock_exclusive(&path).unwrap().is_none());
 
         drop(first);
+        assert!(try_lock_exclusive(&path).unwrap().is_some());
+    }
+
+    // a soft reboot during a module install would make its partial staging live: refused while
+    // the install holds the lock; otherwise it holds the lock, so no install starts meanwhile
+    #[test]
+    fn soft_reboot_is_refused_during_an_install_and_keeps_installs_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".module_install.lock");
+
+        let install = try_lock_exclusive(&path).unwrap();
+        assert!(install.is_some());
+        let refused = lock_for_soft_reboot(&path).unwrap_err().to_string();
+        assert!(
+            refused.contains("a module install is running; soft reboot refused"),
+            "{refused}"
+        );
+
+        drop(install);
+        let soft_reboot = lock_for_soft_reboot(&path).unwrap();
+        assert!(try_lock_exclusive(&path).unwrap().is_none());
+        drop(soft_reboot);
         assert!(try_lock_exclusive(&path).unwrap().is_some());
     }
 
