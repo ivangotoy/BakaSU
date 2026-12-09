@@ -5,6 +5,8 @@ Formerly known as: ReSukiSU
 
 **English** | [简体中文](./zh/README.md)
 
+> This fork's releases, signing certificate and release checks: [FORK.md](./FORK.md).
+
 A [`tiann/KernelSU`](https://github.com/tiann/KernelSU)'s downstream, added some personal changes.
 
 [![Latest release](https://img.shields.io/github/v/release/Baka-SU/BakaSU?label=Release&logo=github)](https://github.com/Baka-SU/BakaSU/releases/latest)

@@ -8,24 +8,26 @@
 #                                       chroot), runs build-user as that user, kills that user's
 #                                       processes, then signs the APK with the fork key
 #                                       -> ./signed/manager.apk
-#   manager-ci.sh prepare-user <workdir> unprivileged: refuse when upstream main has commits that
-#                                       are not in the built commit, fetch the pinned DDK images
-#                                       into the cache
+#   manager-ci.sh prepare-user <workdir> unprivileged: refuse when upstream's DDK workflows no
+#                                       longer match the DDK pins or upstream main has commits
+#                                       that are not in the built commit (listed), fetch the
+#                                       pinned DDK images into the cache
 #   manager-ci.sh build-user <workdir>  unprivileged: build ksuinit and ksud (arm64, with ksuinit
 #                                       and the kernelsu.ko of every KMI embedded), build the release
 #                                       APK with Gradle, repack it with ksud and zipalign it,
 #                                       unsigned -> $OUT/manager-unsigned.apk
 #   manager-ci.sh sign <workdir>        $OUT/manager-unsigned.apk -> $OUT/manager.apk with the fork
 #                                       key (checks without root; a release signs in build mode)
-#   manager-ci.sh release <workdir>     forge token: draft release -> upload -> download back and
-#                                       compare sha256 -> publish
+#   manager-ci.sh release <workdir>     forge token: refuse an APK whose certificate is not
+#                                       MANAGER_CERT_*, draft release -> upload -> download back
+#                                       and compare sha256 -> publish
 #
 # Only arm64-v8a is built and released: ksud for one target, with ksuinit and an arm64
 # kernelsu.ko for every KMI of upstream build-lkm.yml embedded (LKM patching of boot/init_boot
 # images, also after an OTA); the modules accept the manager signed with the fork key. Upstream
 # is merged and reviewed in main before a release, never by the release itself. The release step
 # runs this script as fetched from the dispatched commit, never the copy in the build workspace.
-# A failure before publish deletes the draft.
+# A failure before publish deletes the draft. docs/FORK.md describes the releases for users.
 set -euo pipefail
 export GIT_HTTP_LOW_SPEED_LIMIT="${GIT_HTTP_LOW_SPEED_LIMIT:-1024}" GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-60}"
 
