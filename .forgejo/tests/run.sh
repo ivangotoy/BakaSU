@@ -157,11 +157,23 @@ git init -q "$W/u"
 (   cd "$W/u" && echo upstream > README && git add README && git commit -q -m U0 && git tag v4.2.0-rc3 \
     && git push -q "$W/upstream.git" main --tags \
     && echo change >> README && git commit -q -am U1 && git push -q "$W/upstream.git" main ) || exit 1
+# mkwf <tree> <ddk_release> <kmi>...: upstream's DDK workflows as prepare-user reads them (the
+# ddk_release default of ddk-lkm.yml, the kmi matrix of build-lkm.yml)
+mkwf() {
+    local d="$1/.github/workflows" rel="$2" k; shift 2
+    printf 'on:\n  workflow_call:\n    inputs:\n      kmi:\n        required: true\n      ddk_release:\n        required: false\n        default: '"'%s'"'\n        type: string\n' \
+        "$rel" > "$d/ddk-lkm.yml"
+    { printf 'jobs:\n  build-lkm:\n    strategy:\n      matrix:\n        kmi:\n'
+      for k in "$@"; do printf '          - %s\n' "$k"; done
+      printf '        arch:\n          - arm64\n    uses: ./.github/workflows/ddk-lkm.yml\n    with:\n      kmi: ${{ matrix.kmi }}\n'
+    } > "$d/build-lkm.yml"
+}
 git clone -q "$W/upstream.git" "$W/f"
 (   cd "$W/f" && git reset -q --hard HEAD~1 \
     && mkdir -p .forgejo .github/scripts manager userspace/ksud/bin/aarch64 userspace/ksuinit \
     && touch userspace/ksud/bin/aarch64/.keep userspace/ksuinit/.keep \
     && cp "$CI" "$TREE/.forgejo/apk-cert.py" .forgejo/ && cp "$TREE/.github/scripts/setup-rust-build.sh" .github/scripts/ \
+    && mkdir -p .github/workflows && mkwf . "$(sed -n 's/^DDK_RELEASE=//p' "$CI")" fixture-a fixture-b \
     && cp "$TREE/repack_apk.py" "$TREE/repack_apk_multi.py" . \
     && { [ ! -f "$TREE/.forgejo/repack.py" ] || cp "$TREE/.forgejo/repack.py" .forgejo/; } \
     && { [ ! -f "$TREE/.forgejo/repack-sign.py" ] || cp "$TREE/.forgejo/repack-sign.py" .forgejo/; } \
@@ -384,6 +396,28 @@ git clone -q "$W/b3" "$W/b6"
 b6=$?
 check "prepare-user: a registry file with another sha256 is refused and not cached" \
     '[ "$b6" != 0 ] && grep -q "sha256:$GOODL: sha256 differs" "$W/logs/b6" && [ ! -e "$W/dc-b6/$GOODL" ] && [ ! -e "$W/dc-b6/$GOODL.part" ]'
+
+echo "--- prepare-user: DDK pins against upstream's DDK workflows"
+ddkcase() { # ddkcase <name> <ddk_release> <kmi>...: prepare-user of b3 + workflows changed in one commit
+    local d="$W/$1"; shift
+    git clone -q "$W/b3" "$d"
+    mkwf "$d" "$@" && git -C "$d" commit -q -am "ddk $*"
+    : > "$W/logs/argv"
+    ( cd "$W" && env BASE_SHA="$(git -C "$d" rev-parse HEAD)" FAKE_GHCR="$W/ghcr" CI_DDK_CACHE="$W/dc-$(basename "$d")" \
+        bash "$W/ci-good.sh" prepare-user "$d" ) > "$W/logs/$(basename "$d")" 2>&1
+}
+REL="$(sed -n 's/^DDK_RELEASE=//p' "$CI")"
+ddkcase b7 20261202 fixture-a fixture-b; b7=$?
+check "prepare-user: a DDK release in ddk-lkm.yml other than the pinned one is refused before any fetch" \
+    '[ "$b7" != 0 ] && grep -qF "ddk-lkm.yml: ddk_release default 20261202, pinned $REL" "$W/logs/b7" \
+     && grep -q "do not match upstream.s DDK workflows: update them" "$W/logs/b7" && ! grep -qE "^(curl|git fetch) " "$W/logs/argv" \
+     && [ ! -e "$W/dc-b7" ]'
+ddkcase b8 "$REL" fixture-a fixture-b fixture-c; b8=$?
+check "prepare-user: a KMI list in build-lkm.yml other than the pinned images is refused before any fetch" \
+    '[ "$b8" != 0 ] && grep -qF "build-lkm.yml: kmi fixture-a fixture-b fixture-c, pinned fixture-a fixture-b" "$W/logs/b8" \
+     && ! grep -qE "^(curl|git fetch) " "$W/logs/argv" && [ ! -e "$W/dc-b8" ]'
+ddkcase b9 "$REL" fixture-b fixture-a; b9=$?
+check "prepare-user: workflows matching the pins (KMIs in any order) pass the check" '[ "$b9" = 0 ]'
 
 echo "--- build-user mode: rustup-init download into an empty rust home"
 git clone -q "$W/b3" "$W/b5"

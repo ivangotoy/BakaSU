@@ -41,8 +41,10 @@ ABI=arm64-v8a
 NDK_VERSION=29.0.14206865
 BUILD_UID=1000
 OUT="$WORK/.ci-out"
-# kernelsu.ko: upstream ddk-lkm.yml (arm64, ddk_release 20260828) for every KMI of build-lkm.yml,
-# in ghcr.io/ylarod/ddk-min:<kmi>-20260828 pinned by manifest digest
+# kernelsu.ko: upstream ddk-lkm.yml (arm64, ddk_release $DDK_RELEASE) for every KMI of build-lkm.yml,
+# in ghcr.io/ylarod/ddk-min:<kmi>-$DDK_RELEASE pinned by manifest digest; prepare-user refuses a tree
+# whose ddk-lkm.yml default or build-lkm.yml KMI list differs from these pins (ddk_check)
+DDK_RELEASE=20260828
 DDK_REPO=ylarod/ddk-min
 DDK_IMAGES="
 android12-5.10@sha256:272ada1e61c525116032246df2a790d1ccec1804b7a9e0b09203c5e650dcb78e
@@ -117,6 +119,40 @@ m = json.loads(b)
 for d in [m["config"]["digest"]] + [l["digest"] for l in m["layers"]]:
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", d): sys.exit(f"bad digest in {sys.argv[2]}")
     print(d)' "$1" "$2"
+}
+# ddk_check: (build user, in the tree) the pins are what upstream's DDK workflows build: the
+# ddk_release default of ddk-lkm.yml and the kmi list of build-lkm.yml's matrix
+ddk_check() {
+    python3 -I - "$DDK_RELEASE" "$DDK_IMAGES" .github/workflows/ddk-lkm.yml .github/workflows/build-lkm.yml <<'PY' \
+        || die "the DDK pins (DDK_RELEASE, DDK_IMAGES in .forgejo/manager-ci.sh) do not match upstream's DDK workflows: update them"
+import re, sys
+rel, images, ddk, lkm = sys.argv[1:5]
+def block(path, key):
+    lines = open(path).read().splitlines()
+    for i, line in enumerate(lines):
+        m = re.fullmatch(r"(\s*)" + key + r":\s*", line)
+        if m:
+            out = []
+            for sub in lines[i + 1:]:
+                if sub.strip() and len(sub) - len(sub.lstrip()) <= len(m.group(1)):
+                    break
+                out.append(sub)
+            return out
+    sys.exit(f"{path}: no {key}: block")
+def values(lines, pattern):
+    return [m.group(1) for m in (re.fullmatch(pattern, line) for line in lines) if m]
+up_rel = values(block(ddk, "ddk_release"), r"\s*default:\s*['\"]?([^'\"\s]+)['\"]?\s*")
+up_kmis = sorted(values(block(lkm, "kmi"), r"\s*-\s*['\"]?([^'\"\s]+)['\"]?\s*"))
+pinned = sorted(e.split("@")[0] for e in images.split())
+bad = False
+if up_rel != [rel]:
+    print(f"{ddk}: ddk_release default {' '.join(up_rel) or '(none)'}, pinned {rel}", file=sys.stderr)
+    bad = True
+if up_kmis != pinned:
+    print(f"{lkm}: kmi {' '.join(up_kmis) or '(none)'}, pinned {' '.join(pinned)}", file=sys.stderr)
+    bad = True
+sys.exit(bad)
+PY
 }
 # ddk_fetch: (build user) every pinned DDK image (manifest, config, layers) into $DDK_CACHE, each
 # file checked against its digest; files already there with the right digest are kept
@@ -252,6 +288,7 @@ if [ "$MODE" = prepare-user ]; then
     rm -rf "$OUT"; mkdir -p "$OUT"
     printf '.ci-out/\n.ci-home/\n/target/\n/dist/\n' >> .git/info/exclude
     git checkout -q -B main "$BASE_SHA"
+    ddk_check
 
     # upstream main and upstream's tags (versionName is `git describe --tags`; the clone has no
     # fork tags, so a fork release tag never becomes the next versionName)
