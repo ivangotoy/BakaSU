@@ -447,10 +447,22 @@ check "build-user: rustup-init with another sha256 refused, never run, not left 
 # release fixtures: X is a commit that is not on upstream main
 git clone -q "$W/upstream.git" "$W/m"
 X="$(git -C "$W/m" commit-tree "$(git -C "$W/m" rev-parse "$U0^{tree}")" -p "$U0" -m extra)"
-mkapk "$W/a735.apk" 735 v2 > "$W/a735.want"; mkapk "$W/a1024.apk" 1024 v2 > /dev/null; mkapk "$W/a1025.apk" 1025 v2 > /dev/null
+mkapk "$W/a735.apk" 735 v2 > "$W/a735.want"; mkapk "$W/a1024.apk" 1024 v2 > "$W/a1024.want"; mkapk "$W/a1025.apk" 1025 v2 > /dev/null
+# release accepts only the certificate in MANAGER_CERT_*: copies of the script for the fixture certificates
+certcopy() { # certcopy <out> <apk-cert output file>
+    python3 -I -c 'import re,sys
+size, sha = open(sys.argv[3]).read().split()
+s = open(sys.argv[1]).read()
+s, n = re.subn(r"(?m)^MANAGER_CERT_SIZE=.*$", "MANAGER_CERT_SIZE=" + size, s)
+s, m = re.subn(r"(?m)^MANAGER_CERT_SHA256=.*$", "MANAGER_CERT_SHA256=" + sha, s)
+assert n == m == 1
+open(sys.argv[2], "w").write(s)' "$CI" "$1" "$2"
+}
+certcopy "$W/ci-rel.sh" "$W/a735.want"; certcopy "$W/ci-rel1024.sh" "$W/a1024.want"
 
 # rcase <name> <src-sha> <up-sha> <apk> [VAR=value ...]: one release run on a fresh forge
-# and origin; PREP (environment) is evaluated in the case dir before the run
+# and origin; PREP (environment) is evaluated in the case dir before the run; RCI is the script
+# (default: the copy that accepts the 735-byte fixture certificate)
 rcase() {
     local n="$1" src="$2" up="$3" apk="$4"; shift 4
     local d="$W/r/$n"
@@ -461,7 +473,7 @@ rcase() {
     [ -z "${PREP:-}" ] || ( cd "$d" && eval "$PREP" )
     : > "$W/logs/argv"
     ( cd "$d" && env RELEASE_TOKEN="$TOKEN" RUN_NUMBER=9 SERVER_URL="$SERVER" REPOSITORY="$REPOSITORY" BASE_SHA="$B" \
-        ANDROID_HOME="$SDK" "$@" bash "$CI" release src ) > "$d/log" 2>&1
+        ANDROID_HOME="$SDK" "$@" bash "${RCI:-$W/ci-rel.sh}" release src ) > "$d/log" 2>&1
     echo $? > "$d/rc"
     cp "$W/logs/argv" "$d/argv"
     git -C "$W/origin.git" rev-parse main > "$d/main"
@@ -488,7 +500,7 @@ check "release: curl reads the token from a header file" 'grep -q "^curl .* -H @
 check "release: reads are retried, writes are not" \
     'grep -q "^curl .* --retry 3 -X GET " "$W/r/ok/argv" && ! grep -qE "^curl .* --retry .* -X (POST|PATCH|DELETE) " "$W/r/ok/argv"'
 
-PREP='printf "v4.2.0 beta/x" > "$W/fake-version-name"' rcase ok-1024 "$B" "$U0" "$W/a1024.apk"
+RCI="$W/ci-rel1024.sh" PREP='printf "v4.2.0 beta/x" > "$W/fake-version-name"' rcase ok-1024 "$B" "$U0" "$W/a1024.apk"
 check "release: 1024-byte cert accepted" 'ok ok-1024 && main_is ok-1024 "$B"'
 check "release: tag characters outside [A-Za-z0-9._-] become -" '[ "$(tagsha v4.2.0-beta-x-ci9)" = "$B" ]'
 
@@ -499,6 +511,9 @@ rcase other-src "$U0" "$U0" "$W/a735.apk"
 check "release: build of another commit than the dispatched one refused" \
     'failed other-src && said other-src "is not the dispatched" && [ "$(nrel)" = 0 ]'
 
+RCI="$CI" rcase cert-other "$B" "$U0" "$W/a735.apk"
+check "release: an APK signed with another certificate than MANAGER_CERT_* is refused before any release" \
+    'failed cert-other && said cert-other "is not the one the embedded kernelsu.ko accept" && [ "$(nrel)" = 0 ] && main_is cert-other "$B"'
 rcase cert-big "$B" "$U0" "$W/a1025.apk"
 check "release: certificate > 1024 bytes refused before any release" \
     'failed cert-big && said cert-big "the kernel accepts at most 1024" && [ "$(nrel)" = 0 ]'

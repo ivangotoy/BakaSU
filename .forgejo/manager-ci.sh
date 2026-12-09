@@ -477,6 +477,9 @@ read -r CERT_SIZE CERT_SHA < <(python3 -I "$AUTH_DIR/apk-cert.py" "$APK_SRC")
 [[ "$CERT_SHA" =~ ^[0-9a-f]{64}$ ]] || die "cannot read the APK signing certificate"
 # kernel/manager/apk_sign.c rejects a signing certificate larger than CERT_MAX_LENGTH (1024)
 [ "$CERT_SIZE" -le 1024 ] || die "signing certificate is $CERT_SIZE bytes; the kernel accepts at most 1024"
+# every embedded kernelsu.ko was built to accept only MANAGER_CERT_* (lkm_build)
+[ "$CERT_SIZE $CERT_SHA" = "$MANAGER_CERT_SIZE $MANAGER_CERT_SHA256" ] \
+    || die "signing certificate (size $CERT_SIZE sha256 $CERT_SHA) is not the one the embedded kernelsu.ko accept (MANAGER_CERT_SIZE $MANAGER_CERT_SIZE, MANAGER_CERT_SHA256 $MANAGER_CERT_SHA256)"
 APK_SHA="$(sha "$APK_SRC")"
 TAG="$(printf '%s-ci%s' "${VERSION_NAME%%-ci[0-9]*}" "$RUN_NUMBER" | sed -E 's/[^A-Za-z0-9._-]+/-/g')"
 APK_NAME="BakaSU-$TAG-$ABI.apk"
