@@ -132,12 +132,20 @@ EOF
 # no test may run a bare kill: the build user's processes are killed only through setpriv
 printf '#!/bin/sh\nprintf "%%s\\n" "kill $*" >> "%s/logs/bare-kill"\nexit 0\n' "$W" > "$W/bin/kill"
 printf '#!/bin/sh\nexec tr -d "\\r"\n' > "$W/bin/dos2unix"
-ln -s "$W/fake-version-name" "$BT/fake-version-name"
 chmod +x "$W"/bin/* "$W/rust/cargo/bin/rustup" "$BT"/* "$SDK"/build-tools/9.0.0/* "$SDK"/ndk/*/toolchains/llvm/prebuilt/*/bin/*
+# aapt2 reads the versionName a release case writes there (the link dangles until then)
+ln -s "$W/fake-version-name" "$BT/fake-version-name"
 # the runner mounts the SDK read-only: the signing step refuses an apksigner the build user can write
 chmod -R a-w "$BT"
+# a bare kill in a bash script is the shell builtin, which the PATH stub never sees: every bash
+# started from here reads BASH_ENV first, which turns the builtin off
+printf 'enable -n kill\n' > "$W/bash-env"
 export PATH="$W/bin:$PATH" FAKE_FORGE="$W/forge" FAKE_SERVER_URL="$SERVER" FAKE_TOKEN="$TOKEN" \
-    FIXTURE_STORE_PW="$STORE_PW" FIXTURE_KEY_PW="$KEY_PW"
+    FIXTURE_STORE_PW="$STORE_PW" FIXTURE_KEY_PW="$KEY_PW" BASH_ENV="$W/bash-env"
+# signal 0 to its own pid: harmless if the builtin still ran
+bash -c 'kill -0 "$$"' 2>/dev/null
+check "harness: a bare kill in a bash script reaches the kill stub, not the builtin" '[ -s "$W/logs/bare-kill" ]'
+rm -f "$W/logs/bare-kill"
 mkapk() { python3 -I "$HERE/make-apk.py" "$@"; }
 
 apkcert() { python3 -I "$TREE/.forgejo/apk-cert.py" "$1" 2>/dev/null; }
@@ -176,7 +184,6 @@ git clone -q "$W/upstream.git" "$W/f"
     && mkdir -p .github/workflows && mkwf . "$(sed -n 's/^DDK_RELEASE=//p' "$CI")" fixture-a fixture-b \
     && cp "$TREE/repack_apk.py" "$TREE/repack_apk_multi.py" . \
     && { [ ! -f "$TREE/.forgejo/repack.py" ] || cp "$TREE/.forgejo/repack.py" .forgejo/; } \
-    && { [ ! -f "$TREE/.forgejo/repack-sign.py" ] || cp "$TREE/.forgejo/repack-sign.py" .forgejo/; } \
     && cat > manager/gradlew <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "gradlew \$*" >> "$W/logs/argv"
