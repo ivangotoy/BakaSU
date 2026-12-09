@@ -62,7 +62,7 @@ sha256 and publishes. A failure before publishing deletes the draft. It refuses 
   "a module install is running; soft reboot refused"), and no module install can start until
   the emulated reboot has applied the staged module updates (post-fs-data). This includes
   `ksud module install` run by a post-fs-data script during a soft reboot.
-- A module install that was killed before it finished (process killed, crash, power loss) is
+- A module install that was killed before it finished (process killed or crashed) is
   undone at the next boot, or at the next install of that module: its partial
   `modules_update/<id>` is dropped, never applied, and an earlier staged update of the module
   comes back.

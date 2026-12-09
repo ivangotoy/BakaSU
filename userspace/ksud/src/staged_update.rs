@@ -34,19 +34,30 @@ fn trace_path(saved: &Path) -> io::Result<PathBuf> {
     }
 }
 
-/// Opens `trace` (created 0600 if missing) and takes its lock without waiting: `None` while the
-/// install that holds it is still running.
-fn lock_trace(trace: &Path) -> io::Result<Option<File>> {
-    let file = OpenOptions::new()
+enum Trace {
+    Locked(File),
+    /// locked by the install that holds it: still running
+    Busy,
+    /// not there (any more)
+    Missing,
+}
+
+/// Opens `trace` (a new one, 0600, with `create_new`) and takes its lock without waiting.
+fn lock_trace(trace: &Path, create_new: bool) -> io::Result<Trace> {
+    let file = match OpenOptions::new()
         .read(true)
         .write(true)
-        .create(true)
-        .truncate(false)
+        .create_new(create_new)
         .mode(0o600)
-        .open(trace)?;
+        .open(trace)
+    {
+        Ok(file) => file,
+        Err(e) if !create_new && e.kind() == io::ErrorKind::NotFound => return Ok(Trace::Missing),
+        Err(e) => return Err(e),
+    };
     match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
-        Err(TryLockError::WouldBlock) => Ok(None),
+        Ok(()) => Ok(Trace::Locked(file)),
+        Err(TryLockError::WouldBlock) => Ok(Trace::Busy),
         Err(TryLockError::Error(e)) => Err(e),
     }
 }
@@ -70,6 +81,13 @@ fn undo_killed(staged: &Path, saved: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
+fn busy(staged: &Path) -> io::Error {
+    io::Error::other(format!(
+        "another install of {} is running",
+        staged.display()
+    ))
+}
+
 impl SetAside {
     /// Moves `staged` to `saved` (same filesystem) when it exists; a leftover `saved` goes first.
     /// A killed earlier install of the module (its trace left behind) is undone first.
@@ -78,12 +96,17 @@ impl SetAside {
         if let Some(parent) = saved.parent() {
             fs::create_dir_all(parent)?;
         }
-        let killed = trace.exists();
-        let Some(lock) = lock_trace(&trace)? else {
-            return Err(io::Error::other(format!(
-                "another install of {} is running",
-                staged.display()
-            )));
+        // a trace that is already there was left by a killed install
+        let (lock, killed) = match lock_trace(&trace, true) {
+            Ok(Trace::Locked(lock)) => (lock, false),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                match lock_trace(&trace, false)? {
+                    Trace::Locked(lock) => (lock, true),
+                    Trace::Busy | Trace::Missing => return Err(busy(staged)),
+                }
+            }
+            Ok(Trace::Busy | Trace::Missing) => return Err(busy(staged)),
+            Err(e) => return Err(e),
         };
         // an undo that fails keeps the trace: the next boot or install undoes it again
         if killed {
@@ -165,26 +188,34 @@ pub fn undo_killed_installs(update_dir: &Path, saved_dir: &Path) -> Vec<(String,
         else {
             continue;
         };
-        let trace = entry.path();
-        let result = match lock_trace(&trace) {
-            Ok(None) => KilledInstall::Running,
-            Ok(Some(_lock)) => match undo_killed(&update_dir.join(id), &saved_dir.join(id)) {
-                Ok(restored) => {
-                    let _ = fs::remove_file(&trace);
-                    KilledInstall::Undone(restored)
-                }
-                Err(e) => KilledInstall::Failed(e),
-            },
-            Err(e) => KilledInstall::Failed(e),
-        };
-        out.push((id.to_string(), result));
+        if let Some(result) = undo_killed_install(update_dir, saved_dir, id) {
+            out.push((id.to_string(), result));
+        }
     }
     out
 }
 
+/// The install of `id` if it left a trace: `None` when there is none (any more), e.g. an
+/// install that finished since the trace was listed; its staging is then left as it is.
+fn undo_killed_install(update_dir: &Path, saved_dir: &Path, id: &str) -> Option<KilledInstall> {
+    let trace = saved_dir.join(format!(".{id}.install"));
+    Some(match lock_trace(&trace, false) {
+        Ok(Trace::Missing) => return None,
+        Ok(Trace::Busy) => KilledInstall::Running,
+        Ok(Trace::Locked(_lock)) => match undo_killed(&update_dir.join(id), &saved_dir.join(id)) {
+            Ok(restored) => {
+                let _ = fs::remove_file(&trace);
+                KilledInstall::Undone(restored)
+            }
+            Err(e) => KilledInstall::Failed(e),
+        },
+        Err(e) => KilledInstall::Failed(e),
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{KilledInstall, SetAside, undo_killed_installs};
+    use super::{KilledInstall, SetAside, undo_killed_install, undo_killed_installs};
     use std::fs;
 
     #[test]
@@ -302,6 +333,26 @@ mod tests {
         assert_eq!(
             fs::read_to_string(update.join("m/module.prop")).unwrap(),
             "version=v2"
+        );
+    }
+
+    // an install that finished after its trace was listed: its trace is gone, so its staging
+    // is no killed install's and stays
+    #[test]
+    fn finished_install_found_without_its_trace_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let update = dir.path().join("modules_update");
+        let saved_dir = dir.path().join("ksu/.staged_update");
+        let aside = SetAside::take(&update.join("m"), &saved_dir.join("m")).unwrap();
+        fs::create_dir_all(update.join("m")).unwrap();
+        fs::write(update.join("m/module.prop"), "version=v1").unwrap();
+        aside.discard();
+
+        assert!(undo_killed_install(&update, &saved_dir, "m").is_none());
+        assert!(!saved_dir.join(".m.install").exists());
+        assert_eq!(
+            fs::read_to_string(update.join("m/module.prop")).unwrap(),
+            "version=v1"
         );
     }
 
