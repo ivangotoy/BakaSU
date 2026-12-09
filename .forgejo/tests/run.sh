@@ -345,6 +345,45 @@ check "build: an SDK apksigner the build user can write (no read-only mount) is 
     '[ "$b1w" != 0 ] && grep -q "the build user can write" "$W/logs/b1-rw" && ! grep -q "^apksigner sign" "$W/logs/argv" \
      && [ ! -e "$W/logs/ks-content" ] && [ ! -e "$W/logs/build-env" ]'
 
+: > "$W/logs/argv"
+( cd "$W/job/b1" && env BASE_SHA="$B" SIGN_KEYSTORE_B64="$(printf 'keystore' | base64)" SIGN_KEY_ALIAS=fixture \
+    SIGN_STORE_PASSWORD="$STORE_PW" SIGN_KEY_PASSWORD="$KEY_PW" ANDROID_HOME="$SDK" bash "$W/ci-good.sh" build . ) \
+    > "$W/logs/b1-inside" 2>&1; b1i=$?
+check "build: run from inside the workdir (signed APK would land in it) refused before any build" \
+    '[ "$b1i" != 0 ] && grep -q "run build mode from outside $W/job/b1" "$W/logs/b1-inside" \
+     && ! grep -q "^setpriv " "$W/logs/argv" && [ ! -e "$W/job/b1/signed" ]'
+
+echo "--- sign mode (the APK build-user left, signed by the caller with SIGN_*)"
+smode() { # smode <log name> [VAR=value ...]: sign mode on a fresh workdir $W/s with an unsigned APK
+    local log="$1"; shift
+    rm -rf "$W/s"; mkdir -p "$W/s/.ci-out"; mkapk "$W/s/.ci-out/manager-unsigned.apk" 735 v2 > /dev/null
+    : > "$W/logs/argv"; rm -f "$W/logs/ks-content" "$W/logs/ks-path"
+    ( cd "$W" && env SIGN_KEYSTORE_B64="$(printf 'keystore' | base64)" SIGN_KEY_ALIAS=fixture SIGN_STORE_PASSWORD="$STORE_PW" \
+        SIGN_KEY_PASSWORD="$KEY_PW" ANDROID_HOME="$SDK" "$@" bash "$CI" sign "$W/s" ) > "$W/logs/$log" 2>&1
+}
+smode s1; s1=$?
+check "sign: signs .ci-out/manager-unsigned.apk into .ci-out/manager.apk, v2 only, with the SIGN_* key" \
+    '[ "$s1" = 0 ] && cmp -s "$W/s/.ci-out/manager-unsigned.apk" "$W/s/.ci-out/manager.apk" && [ "$(cat "$W/logs/ks-content")" = keystore ] \
+     && grep -q "^apksigner sign --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled false --v4-signing-enabled false .* --ks-key-alias fixture " "$W/logs/argv" \
+     && [ ! -e "$(cat "$W/logs/ks-path")" ]'
+check "sign: signs with a copy of the SDK's apksigner.jar, passwords never in argv or the log" \
+    'grep -q "^java -jar /" "$W/logs/argv" && ! grep -q "^java -jar $SDK" "$W/logs/argv" \
+     && ! grep -qF -e "$STORE_PW" -e "$KEY_PW" "$W/logs/argv" "$W/logs/s1"'
+smode s1-noalias SIGN_KEY_ALIAS=; s1a=$?
+check "sign: missing signing setting refused by name, nothing signed" \
+    '[ "$s1a" != 0 ] && grep -q "SIGN_KEY_ALIAS is not set" "$W/logs/s1-noalias" && [ ! -e "$W/s/.ci-out/manager.apk" ] && ! grep -q "^apksigner" "$W/logs/argv"'
+chmod u+w "$BT"
+smode s1-rw; s1w=$?
+chmod a-w "$BT"
+check "sign: an apksigner the caller can write is refused, nothing signed" \
+    '[ "$s1w" != 0 ] && grep -q "can write $BT" "$W/logs/s1-rw" && [ ! -e "$W/s/.ci-out/manager.apk" ] && ! grep -q "^apksigner" "$W/logs/argv"'
+rm -rf "$W/s"; mkdir -p "$W/s/.ci-out"; mkapk "$W/s/real.apk" 735 v2 > /dev/null; ln -s ../real.apk "$W/s/.ci-out/manager-unsigned.apk"
+: > "$W/logs/argv"
+( cd "$W" && env SIGN_KEYSTORE_B64="$(printf 'keystore' | base64)" SIGN_KEY_ALIAS=fixture SIGN_STORE_PASSWORD="$STORE_PW" \
+    SIGN_KEY_PASSWORD="$KEY_PW" ANDROID_HOME="$SDK" bash "$CI" sign "$W/s" ) > "$W/logs/s1-link" 2>&1; s1l=$?
+check "sign: a symlinked unsigned APK is refused, nothing signed" \
+    '[ "$s1l" != 0 ] && grep -q "manager-unsigned.apk is not a regular file" "$W/logs/s1-link" && [ ! -e "$W/s/.ci-out/manager.apk" ] && ! grep -q "^apksigner" "$W/logs/argv"'
+
 buser() { # buser <workdir> [VAR=value ...]: prepare-user then build-user with fixture settings
     local d="$1"; shift
     ( cd "$W" && env BASE_SHA="$(git -C "$d" rev-parse HEAD)" CI_RUST_HOME="$W/rust" FAKE_GHCR="$W/ghcr" \
