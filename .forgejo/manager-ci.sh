@@ -233,9 +233,9 @@ run_build_user() {
         while IFS= read -r -d '' e; do
             [[ "${e%%=*}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || drop+=(-u "${e%%=*}")
         done < "/proc/$BASHPID/environ"
-        export PATH HOME="$WORK/.ci-home" LANG=C.UTF-8 GRADLE_USER_HOME=/ci/gradle CI_DDK_CACHE="$DDK_CACHE" \
-            JAVA_HOME="${JAVA_HOME:-}" ANDROID_HOME=/opt/android-sdk ANDROID_SDK_ROOT=/opt/android-sdk
-        exec env ${drop[@]+"${drop[@]}"} setpriv --reuid="$BUILD_UID" --regid="$BUILD_UID" --clear-groups \
+        exec env ${drop[@]+"${drop[@]}"} PATH="$PATH" HOME="$WORK/.ci-home" LANG=C.UTF-8 GRADLE_USER_HOME=/ci/gradle \
+            CI_DDK_CACHE="$DDK_CACHE" JAVA_HOME="${JAVA_HOME:-}" ANDROID_HOME=/opt/android-sdk ANDROID_SDK_ROOT=/opt/android-sdk \
+            setpriv --reuid="$BUILD_UID" --regid="$BUILD_UID" --clear-groups \
             bash "$WORK/.forgejo/manager-ci.sh" "$1" "$WORK"
     )
 }
