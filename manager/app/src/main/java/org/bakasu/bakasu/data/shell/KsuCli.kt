@@ -171,21 +171,11 @@ class KsuCliRepository(context: Context) {
         val out = shell.newJob()
             .add("${getKsuDaemonPath()} debug get-sign ${shellQuote(packageResourcePath)}")
             .to(ArrayList<String>(), null).exec().out
-        val sign = parseSign(out.firstOrNull())
-        if (sign == 0x377 to "d3469712b6214462764a1d8d3e5cbe1d6819a0b629791b9f4101867821f1df64") return@withContext true
-        // Fork build: a signature registered as the kernel's dynamic manager is ours too
-        val dynamic = shell.newJob()
-            .add("${getKsuDaemonPath()} kernel dynamic-manager get")
-            .to(ArrayList<String>(), null).exec().out
-        sign != null && sign == parseSign(dynamic.firstOrNull())
-    }
-
-    // "size: 0x377, hash: <64 hex>" (debug get-sign) or "size: 725, hash: <64 hex>" (dynamic-manager get)
-    private fun parseSign(line: String?): Pair<Int, String>? {
-        val m = Regex("""size:\s*(0x[0-9a-fA-F]+|\d+),\s*hash:\s*([0-9a-f]{64})""").find(line ?: return null) ?: return null
-        val raw = m.groupValues[1]
-        val size = (if (raw.startsWith("0x")) raw.substring(2).toIntOrNull(16) else raw.toIntOrNull()) ?: return null
-        return size to m.groupValues[2]
+        officialSignature(out.firstOrNull()) {
+            shell.newJob()
+                .add("${getKsuDaemonPath()} kernel dynamic-manager get")
+                .to(ArrayList<String>(), null).exec().out.firstOrNull()
+        }
     }
 
     suspend fun getFeatureStatus(feature: String): String = withContext(Dispatchers.IO) {
@@ -797,4 +787,30 @@ class KsuCliRepository(context: Context) {
             ""
         }
     }
+}
+
+// Baka-SU's release key and this fork's release key (docs/FORK.md, MANAGER_CERT_* of .forgejo/manager-ci.sh):
+// the kernelsu.ko of a fork release and a kernel built with KSU_EXPECTED_SIZE/HASH accept the fork key
+private val OFFICIAL_SIGNATURES = setOf(
+    0x377 to "d3469712b6214462764a1d8d3e5cbe1d6819a0b629791b9f4101867821f1df64",
+    725 to "572983b8a1be2134c6768f6505109ebe45f0796d78004a700c6d321c41e0efc8",
+)
+
+/**
+ * Whether the manager APK signature [getSignLine] (`ksud debug get-sign`) is an official one: a release
+ * key above, or the signature registered as the kernel's dynamic manager ([dynamicManagerLine], read
+ * only when needed).
+ */
+internal fun officialSignature(getSignLine: String?, dynamicManagerLine: () -> String?): Boolean {
+    val sign = parseSign(getSignLine) ?: return false
+    if (sign in OFFICIAL_SIGNATURES) return true
+    return sign == parseSign(dynamicManagerLine())
+}
+
+// "size: 0x377, hash: <64 hex>" (debug get-sign) or "size: 725, hash: <64 hex>" (dynamic-manager get)
+private fun parseSign(line: String?): Pair<Int, String>? {
+    val m = Regex("""size:\s*(0x[0-9a-fA-F]+|\d+),\s*hash:\s*([0-9a-f]{64})""").find(line ?: return null) ?: return null
+    val raw = m.groupValues[1]
+    val size = (if (raw.startsWith("0x")) raw.substring(2).toIntOrNull(16) else raw.toIntOrNull()) ?: return null
+    return size to m.groupValues[2]
 }

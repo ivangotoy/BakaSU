@@ -71,6 +71,9 @@ the repository:
   comes back.
 - The manager's own update check is off: fork releases are signed with another key than
   upstream's.
+- The manager counts an APK signed with the fork key above as official, so a fork release
+  does not show the "not the official manager" warning on the home page (upstream's key and
+  the kernel's registered dynamic manager count as before).
 
 ## Tests of the pipeline
 
