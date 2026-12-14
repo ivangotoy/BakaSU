@@ -39,6 +39,24 @@ sha256sum BakaSU-<tag>-arm64-v8a.apk                     # = "APK sha256" in the
 python3 .forgejo/apk-cert.py BakaSU-<tag>-arm64-v8a.apk  # prints: 725 572983b8a1be...0efc8
 ```
 
+Without a checkout of this repository, `apksigner` from the Android SDK build-tools prints the
+same certificate sha256:
+
+```sh
+apksigner verify --print-certs BakaSU-<tag>-arm64-v8a.apk  # "V2 Signer: certificate SHA-256 digest: 572983b8...0efc8"
+```
+
+## Updates and reporting problems
+
+Releases are published only on the Releases page of the Forgejo repository,
+<https://git.digtvbg.com/ivangotoy/BakaSU/releases>; mirrors of the repository carry no
+release files. Since the manager's update check is off (see below), follow new releases with
+the page's feed, <https://git.digtvbg.com/ivangotoy/BakaSU/releases.rss>.
+
+Report problems with a fork release (the APK, its signing certificate, the release pipeline
+or the behaviour listed below) in this repository's issues. Report everything else to
+upstream; `SECURITY.md` is upstream's text.
+
 ## Release pipeline (`.forgejo/workflows/manager-release.yml`, dispatched by hand on `main`)
 
 `.forgejo/manager-ci.sh` builds the dispatched commit as an unprivileged user, signs the APK
