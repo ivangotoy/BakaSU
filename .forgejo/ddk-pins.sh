@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ddk-pins.sh <ddk_release> [tree]: prints the DDK_RELEASE and DDK_IMAGES lines of
+# ddk-pins.sh <ddk_release> [tree]: prints the DDK_RELEASE, DDK_REPO and DDK_IMAGES lines of
 # .forgejo/manager-ci.sh for upstream's DDK images ghcr.io/ylarod/ddk-min:<kmi>-<ddk_release>,
 # one per KMI of the tree's .github/workflows/build-lkm.yml, each pinned by the sha256 of its
 # image manifest. A maintainer tool (the build never runs it): when upstream changes the
