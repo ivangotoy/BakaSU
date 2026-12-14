@@ -19,8 +19,9 @@
 #   manager-ci.sh sign <workdir>        $OUT/manager-unsigned.apk -> $OUT/manager.apk with the fork
 #                                       key (checks without root; a release signs in build mode)
 #   manager-ci.sh release <workdir>     forge token: refuse an APK whose certificate is not
-#                                       MANAGER_CERT_*, draft release -> upload -> download back
-#                                       and compare sha256 -> publish
+#                                       MANAGER_CERT_*, draft release (its body lists the commits
+#                                       since the previous fork release) -> upload -> download
+#                                       back and compare sha256 -> publish
 #
 # Only arm64-v8a is built and released: ksud for one target, with ksuinit and an arm64
 # kernelsu.ko for every KMI of upstream build-lkm.yml embedded (LKM patching of boot/init_boot
@@ -512,9 +513,34 @@ trap cleanup EXIT
 
 [ "$(http_code "/releases/tags/$TAG")" = 404 ] || die "release $TAG exists (or the check failed)"
 [ "$(http_code "/tags/$TAG")" = 404 ] || die "tag $TAG exists (or the check failed)"
+# release notes: the first-parent commits since the previous fork release, the <name>-ci<N> tag
+# with the highest N in the dispatched commit (not at it). Left out when there is none; a failed
+# lookup only leaves it out. Subjects go into a code block without backticks or control
+# characters, so the forge links and mentions nothing in them.
+release_notes() {
+    local t n c prev="" best=-1 count
+    git_auth fetch -q --no-tags origin '+refs/tags/*:refs/tags/*' || return 0
+    while read -r t; do
+        n="${t##*-ci}"
+        [[ "$n" =~ ^[0-9]{1,9}$ ]] && [ "$n" -gt "$best" ] || continue
+        c="$(git rev-parse -q --verify "$t^{commit}")" && [ "$c" != "$BASE_SHA" ] || continue
+        prev="$t" best="$n"
+    done < <(git tag -l --merged "$BASE_SHA" '*-ci[0-9]*')
+    [ -n "$prev" ] || return 0
+    count="$(git rev-list --first-parent --count "$prev..$BASE_SHA")" && [ "$count" -gt 0 ] || return 0
+    git log -z --first-parent -n 50 --abbrev=12 --format='%h %s' "$prev..$BASE_SHA" > "$AUTH_DIR/notes" || return 0
+    python3 -I -c 'import sys
+drop = dict.fromkeys([*range(32), 127, 0x60])
+lines = [s.translate(drop)[:200] for s in sys.stdin.buffer.read().decode("utf-8", "replace").split("\0") if s]
+more = int(sys.argv[2]) - len(lines)
+if more > 0:
+    lines.append("and %d more" % more)
+print("\n\nChanges since %s:\n\x60\x60\x60\n%s\n\x60\x60\x60" % (sys.argv[1], "\n".join(lines)), end="")' "$prev" "$count" < "$AUTH_DIR/notes"
+}
+NOTES="$(release_notes)" || NOTES=""
 BODY="$(printf 'BakaSU manager %s (versionCode %s, package %s, %s only)\nBuilt by manager-release #%s from %s\nUpstream merged: Baka-SU/BakaSU@%s %s\n\nAPK sha256: %s  %s\nSigning certificate sha256: %s\nKernelSU dynamic manager signature: size %s (0x%x) hash %s' \
     "$VERSION_NAME" "$VC" "$PKG" "$ABI" "$RUN_NUMBER" "$SRC_SHA" "$UPSTREAM_BRANCH" "$UP_SHA" \
-    "$APK_SHA" "$APK_NAME" "$CERT_SHA" "$CERT_SIZE" "$CERT_SIZE" "$CERT_SHA")"
+    "$APK_SHA" "$APK_NAME" "$CERT_SHA" "$CERT_SIZE" "$CERT_SIZE" "$CERT_SHA")$NOTES"
 REQ="$(python3 -I -c 'import json,sys;print(json.dumps({"tag_name":sys.argv[1],"target_commitish":"main","name":sys.argv[2],"body":sys.argv[3],"draft":True}))' "$TAG" "BakaSU $TAG" "$BODY")"
 RELEASE_ID="$(api POST /releases -H 'Content-Type: application/json' -d "$REQ" | jget id)"
 log "draft release $RELEASE_ID, uploading $APK_NAME"

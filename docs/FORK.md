@@ -17,7 +17,8 @@ are kept as they are and do not run here.
   (`ghcr.io/ylarod/ddk-min:<kmi>-<ddk_release>`), pinned by digest in
   `.forgejo/manager-ci.sh`.
 - The release body lists the version, versionCode, the built commit, the upstream commit it
-  contains, the APK sha256 and the signing certificate.
+  contains, the APK sha256 and the signing certificate, then the commits of `main` (first
+  parent, the newest 50) since the previous fork release in the built commit.
 
 ## Signing certificate
 

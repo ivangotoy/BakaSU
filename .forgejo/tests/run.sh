@@ -496,6 +496,11 @@ check "build-user: rustup-init with another sha256 refused, never run, not left 
 # release fixtures: X is a commit that is not on upstream main
 git clone -q "$W/upstream.git" "$W/m"
 X="$(git -C "$W/m" commit-tree "$(git -C "$W/m" rev-parse "$U0^{tree}")" -p "$U0" -m extra)"
+# release notes fixtures: fork commits after B (N1 <- N2 <- N3, a side commit NS, a chain of 51)
+ncommit() { git -C "$W/f" commit-tree "$B^{tree}" -p "$1" -m "$2"; }
+N1="$(ncommit "$B" "fork change one")"; N2="$(ncommit "$N1" "$(printf 'fork `change` two\a')")"
+N3="$(ncommit "$N2" "fork change three")"; NS="$(ncommit "$B" "side change")"
+NB="$B"; for i in $(seq 1 51); do NB="$(ncommit "$NB" "bulk $i")"; done
 mkapk "$W/a735.apk" 735 v2 > "$W/a735.want"; mkapk "$W/a1024.apk" 1024 v2 > "$W/a1024.want"; mkapk "$W/a1025.apk" 1025 v2 > /dev/null
 # release accepts only the certificate in MANAGER_CERT_*: copies of the script for the fixture certificates
 certcopy() { # certcopy <out> <apk-cert output file>
@@ -545,6 +550,7 @@ check "release: published (not draft) with the APK asset" \
 check "release: main unchanged (the release pushes nothing)" 'main_is ok "$B" && ! grep -q "^git push" "$W/r/ok/argv"'
 read -r csize csha < "$W/a735.want"
 check "release: body carries the kernel signature size and hash" 'rel body | grep -qF "size $csize (0x2df) hash $csha"'
+check "release: without an earlier fork release tag the body lists no commits" '! rel body | grep -q "Changes since"'
 check "release: curl reads the token from a header file" 'grep -q "^curl .* -H @" "$W/r/ok/argv"'
 check "release: reads are retried, writes are not" \
     'grep -q "^curl .* --retry 3 -X GET " "$W/r/ok/argv" && ! grep -qE "^curl .* --retry .* -X (POST|PATCH|DELETE) " "$W/r/ok/argv"'
@@ -602,6 +608,18 @@ check "release: asset URL outside the forge refused, token header never sent the
     'failed foreign-asset && ! grep -q "other.example.net" "$W/r/foreign-asset/argv" && [ "$(nrel)" = 0 ]'
 rcase repo-asset "$B" "$U0" "$W/a735.apk" FAKE_ASSET_URL="$SERVER/owner/BakaSU/releases/download/v4.2.0-rc3-ci9/a7"
 check "release: asset URL in the repository download path of the forge accepted" 'ok repo-asset && said repo-asset "downloading back $SERVER/owner/"'
+# previous release: -ci10 (highest N in the dispatched commit), not -rc3-ci8 (higher by version
+# sort), -ci11 (at the dispatched commit) or -ci12 (not in it)
+PREP='git -C "$W/f" push -q "$W/origin.git" "$N3:refs/heads/main" "$B:refs/tags/v4.2.0-rc3-ci8" \
+    "$N1:refs/tags/v4.2.0-ci10" "$N3:refs/tags/v4.2.0-ci11" "$NS:refs/tags/v4.2.0-ci12"' \
+    rcase notes "$N3" "$U0" "$W/a735.apk" BASE_SHA="$N3"
+notes_want="$(printf 'Changes since v4.2.0-ci10:\n```\n%s fork change three\n%s fork change two\n```' "${N3:0:12}" "${N2:0:12}")"
+check "release: body ends with the first-parent commits since the previous fork release tag, without backticks or control characters" \
+    'ok notes && rel body | head -n 1 | grep -q "^BakaSU manager " && [ "$(rel body | tail -n 5)" = "$notes_want" ]'
+PREP='git -C "$W/f" push -q "$W/origin.git" "$NB:refs/heads/main" "$B:refs/tags/v4.2.0-ci10"' \
+    rcase notes-cap "$NB" "$U0" "$W/a735.apk" BASE_SHA="$NB"
+check "release: the body lists the newest 50 commits and how many more" \
+    'ok notes-cap && [ "$(rel body | grep -c " bulk ")" = 50 ] && rel body | grep -qx "${NB:0:12} bulk 51" && rel body | grep -qx "and 1 more"'
 for n in "$W"/r/*/; do n="$(basename "$n")"; check "release ($n): token never in argv or log" "notoken $n"; done
 check "release: aapt2 from the build-writable SDK never gets the release token" '[ ! -e "$W/logs/aapt2-token" ]'
 check "release: aapt2 runs as the build user" \
