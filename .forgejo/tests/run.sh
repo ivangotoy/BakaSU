@@ -54,6 +54,8 @@ for t in git python3; do
     printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s $*" >> "%s/logs/argv"\nexec "%s" "$@"\n' \
         "$t" "$W" "$([ "$t" = git ] && echo "$REAL_GIT" || echo "$REAL_PY")" > "$W/bin/$t"
 done
+# FAKE_GIT_FAIL=<text>: a git call whose arguments contain <text> fails as a lost connection would
+sed -i '2a [ -z "${FAKE_GIT_FAIL:-}" ] || [[ "$*" != *"$FAKE_GIT_FAIL"* ]] || { echo "fatal: unable to access (FAKE_GIT_FAIL)" >&2; exit 128; }' "$W/bin/git"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "curl $*" >> "%s/logs/argv"\nexec "%s" -I "%s/fake-curl.py" "$@"\n' \
     "$W" "$REAL_PY" "$HERE" > "$W/bin/curl"
 # root-only tools of build mode: chown is logged only; setpriv runs the command without
@@ -616,6 +618,10 @@ PREP='git -C "$W/f" push -q "$W/origin.git" "$N3:refs/heads/main" "$B:refs/tags/
 notes_want="$(printf 'Changes since v4.2.0-ci10:\n```\n%s fork change three\n%s fork change two\n```' "${N3:0:12}" "${N2:0:12}")"
 check "release: body ends with the first-parent commits since the previous fork release tag, without backticks or control characters" \
     'ok notes && rel body | head -n 1 | grep -q "^BakaSU manager " && [ "$(rel body | tail -n 5)" = "$notes_want" ]'
+PREP='git -C "$W/f" push -q "$W/origin.git" "$N3:refs/heads/main" "$N1:refs/tags/v4.2.0-ci10"' \
+    rcase notes-fetch-fail "$N3" "$U0" "$W/a735.apk" BASE_SHA="$N3" FAKE_GIT_FAIL="origin +refs/tags/"
+check "release: a failed fetch of the fork tags publishes the release without the commit list" \
+    'ok notes-fetch-fail && said notes-fetch-fail FAKE_GIT_FAIL && [ "$(nrel)" = 1 ] && [ "$(rel draft)" = False ] && ! rel body | grep -q "Changes since"'
 PREP='git -C "$W/f" push -q "$W/origin.git" "$NB:refs/heads/main" "$B:refs/tags/v4.2.0-ci10"' \
     rcase notes-cap "$NB" "$U0" "$W/a735.apk" BASE_SHA="$NB"
 check "release: the body lists the newest 50 commits and how many more" \
