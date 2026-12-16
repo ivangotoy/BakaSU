@@ -124,7 +124,7 @@ static bool is_selinux_setup(struct user_arg_ptr *argv_user)
 {
     static const char expected[] = "selinux_setup";
     char buf[sizeof(expected) + 1] = { 0 };
-    const char __user *argv_user_ptr = get_user_arg_ptr(*argv_user, 1);
+    const char __user *argv_user_ptr = ksu_get_user_arg_ptr(*argv_user, 1);
 
     if (!argv_user_ptr || IS_ERR(argv_user_ptr)) {
         pr_err("!argv_user_ptr || IS_ERR(argv_user_ptr)\n");

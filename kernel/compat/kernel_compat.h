@@ -594,7 +594,14 @@ struct user_arg_ptr {
     } ptr;
 };
 
-static const char __user *get_user_arg_ptr(struct user_arg_ptr argv, int nr)
+/*
+ * ksu_ prefix: a generic static name here collides with stock kernel symbols of the same name.
+ * __flatten inlines the get_user() helpers, so no out-of-line copy of them is emitted beside it.
+ */
+#ifndef __flatten
+#define __flatten __attribute__((flatten))
+#endif
+static __flatten const char __user *ksu_get_user_arg_ptr(struct user_arg_ptr argv, int nr)
 {
     const char __user *native;
 

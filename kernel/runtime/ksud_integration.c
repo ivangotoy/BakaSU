@@ -181,7 +181,7 @@ static void stop_execve_hook(void);
 // clang-format on
 
 /*
- * count() counts the number of strings in array ARGV.
+ * ksu_count() counts the number of strings in array ARGV.
  */
 
 /*
@@ -189,13 +189,13 @@ static void stop_execve_hook(void);
  * Test passed in 4.4.x ~ 4.9.x when use GCC.
  */
 
-static int __maybe_unused count(struct user_arg_ptr argv, int max)
+static int __maybe_unused ksu_count(struct user_arg_ptr argv, int max)
 {
     int i = 0;
 
     if (argv.ptr.native != NULL) {
         for (;;) {
-            const char __user *p = get_user_arg_ptr(argv, i);
+            const char __user *p = ksu_get_user_arg_ptr(argv, i);
 
             if (!p)
                 break;
@@ -219,11 +219,11 @@ static bool check_argv(struct user_arg_ptr argv, int index, const char *expected
     const char __user *p;
     int argc;
 
-    argc = count(argv, MAX_ARG_STRINGS);
+    argc = ksu_count(argv, MAX_ARG_STRINGS);
     if (argc <= index)
         return false;
 
-    p = get_user_arg_ptr(argv, index);
+    p = ksu_get_user_arg_ptr(argv, index);
     if (!p || IS_ERR(p))
         goto fail;
 
@@ -267,7 +267,7 @@ void ksu_handle_execveat_ksud(char *filename, struct user_arg_ptr *argv, struct 
         }
     } else if (unlikely(!memcmp(filename, old_system_init, sizeof(old_system_init) - 1) && argv)) {
         // /init executed
-        int argc = count(*argv, MAX_ARG_STRINGS);
+        int argc = ksu_count(*argv, MAX_ARG_STRINGS);
         pr_info("/init argc: %d\n", argc);
         if (argc > 1 && !init_second_stage_executed) {
             /* This applies to versions between Android 6 ~ 7 */
@@ -285,11 +285,11 @@ void ksu_handle_execveat_ksud(char *filename, struct user_arg_ptr *argv, struct 
                 init_second_stage_executed = true;
             }
         } else if (argc == 1 && !init_second_stage_executed && envp) {
-            int envc = count(*envp, MAX_ARG_STRINGS);
+            int envc = ksu_count(*envp, MAX_ARG_STRINGS);
             if (envc > 0) {
                 int n;
                 for (n = 0; n < envc; n++) {
-                    const char __user *p = get_user_arg_ptr(*envp, n);
+                    const char __user *p = ksu_get_user_arg_ptr(*envp, n);
                     if (!p || IS_ERR(p)) {
                         continue;
                     }

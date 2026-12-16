@@ -148,7 +148,7 @@ static __u32 ksu_sulog_flatten_argv(struct user_arg_ptr argv, char *dst, __u32 d
         if (fatal_signal_pending(current))
             break;
 
-        arg_user = get_user_arg_ptr(argv, i);
+        arg_user = ksu_get_user_arg_ptr(argv, i);
         if (!arg_user)
             break;
         if (IS_ERR(arg_user))
