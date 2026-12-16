@@ -450,7 +450,6 @@ REL="$(pwd)/rel"
 rm -rf "$REL"; mkdir -p "$REL"
 git_auth clone -q --no-tags --branch main "$SERVER_URL/$REPOSITORY.git" "$REL/repo"
 cd "$REL/repo"
-git cat-file -e "$BASE_SHA^{commit}" || die "base $BASE_SHA not in main"
 git merge-base --is-ancestor "$BASE_SHA" HEAD || die "base $BASE_SHA not in main"
 
 # build results: src from the build user's $OUT (data, checked), the APK as root signed it
