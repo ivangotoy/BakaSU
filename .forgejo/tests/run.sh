@@ -499,6 +499,13 @@ mkwf "$W/pins" 20261202 fixture-a fixture-c
 check "ddk-pins.sh: a KMI without an image for the release fails, naming it" \
     '[ "$pinsm" != 0 ] && grep -q "no image ylarod/ddk-min:fixture-c-20261202" "$W/logs/pins-missing" && ! grep -q "^DDK_IMAGES" "$W/logs/pins-missing"'
 
+git clone -q "$W/b3" "$W/b10"
+: > "$W/logs/argv"
+( cd "$W" && env BASE_SHA="$B3" CI_RUST_HOME="$W/rust" ANDROID_HOME="$SDK" GRADLE_USER_HOME="$W/gradle" \
+    bash "$W/ci-good.sh" build-user "$W/b10" ) > "$W/logs/b10" 2>&1; b10=$?
+check "build-user: without prepare-user refused before any build" \
+    '[ "$b10" != 0 ] && grep -q "run prepare-user first" "$W/logs/b10" && ! grep -qE "^(cargo|gradlew|rustup) " "$W/logs/argv" \
+     && [ ! -e "$W/b10/.ci-out/manager-unsigned.apk" ]'
 for n in 0 2; do
     git clone -q "$W/b3" "$W/b11-$n"
     buser "$W/b11-$n" FAKE_ARM64_APKS="$n" > "$W/logs/b11-$n" 2>&1; echo $? > "$W/logs/b11-$n.rc"

@@ -315,7 +315,7 @@ fi
 if [ "$MODE" = build-user ]; then
     cd "$WORK"
     # written by prepare-user (the tree is at that commit, with upstream's tags)
-    SRC_SHA="$(sed -n 1p "$OUT/src")"
+    SRC_SHA="$(sed -n 1p "$OUT/src" 2>/dev/null)" || SRC_SHA=""
     [[ "$SRC_SHA" =~ ^[0-9a-f]{40}$ ]] || die "run prepare-user first"
 
     # Rust: pinned rustup + nightly in a mounted cache dir, never in the image
