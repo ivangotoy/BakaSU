@@ -69,13 +69,14 @@ while [ "\${1#--}" != "\$1" ]; do shift; done
 exec "\$@"
 EOF
 # mknod is logged only; chroot logs its argv and the unpacked image it got (mode of /tmp, the
-# replaced /usr/bin/sh link), then "builds" kernelsu.ko in the tree copied into the image
+# replaced /usr/bin/sh link), then "builds" kernelsu.ko in the tree copied into the image (FAKE_CHROOT_FAIL=1: the build fails)
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "mknod $*" >> "%s/logs/argv"\n' "$W" > "$W/bin/mknod"
 cat > "$W/bin/chroot" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "chroot \$*" >> "$W/logs/argv"
 while [ "\${1#--}" != "\$1" ]; do shift; done
 printf '%s %s\n' "\$(stat -c %a "\$1/tmp")" "\$(readlink "\$1/usr/bin/sh")" >> "$W/logs/chroot-image"
+[ -z "\${FAKE_CHROOT_FAIL:-}" ] || { echo "make: *** [kernelsu.ko] Error 1 (FAKE_CHROOT_FAIL)" >&2; exit 2; }
 mkdir -p "\$1/build/src/kernel" && printf 'kernelsu.ko %s\n' "\$*" > "\$1/build/src/kernel/kernelsu.ko"
 EOF
 # cargo / rustup: ksud "build" writes a file and records its environment
@@ -107,11 +108,12 @@ EOF
 # release runs aapt2 from the build-writable SDK: it must never get the release token
 printf '[ -z "${RELEASE_TOKEN:-}" ] || echo "aapt2 got RELEASE_TOKEN" >> "%s/logs/aapt2-token"\n' "$W" >> "$BT/aapt2"
 printf '#!/bin/sh\n[ "$1 $2 $3 $4" = "-P 16 -f 4" ] && cp "$5" "$6"\n' > "$BT/zipalign"
-# apksigner sign: resolves --ks-pass/--key-pass (pass:/env:), refuses wrong values, copies in->out
+# apksigner sign: resolves --ks-pass/--key-pass (pass:/env:), refuses wrong values, copies in->out;
+# apksigner verify passes unless FAKE_VERIFY_FAIL is set
 cat > "$BT/apksigner" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "apksigner \$*" >> "$W/logs/argv"
-[ "\$1" = verify ] && exit 0
+[ "\$1" = verify ] && { [ -z "\${FAKE_VERIFY_FAIL:-}" ] || { echo "DOES NOT VERIFY (FAKE_VERIFY_FAIL)" >&2; exit 1; }; exit 0; }
 pw() { case "\$1" in pass:*) printf '%s' "\${1#pass:}" ;; env:*) n="\${1#env:}"; printf '%s' "\${!n-}" ;; *) printf 'unsupported' ;; esac; }
 out="" ks="" kp="" a=""
 while [ \$# -gt 1 ]; do
@@ -191,7 +193,10 @@ git clone -q "$W/upstream.git" "$W/f"
 printf '%s\n' "gradlew \$*" >> "$W/logs/argv"
 env > "$W/logs/gradle-env"
 d=app/build/outputs/apk/release; mkdir -p "\$d"
-python3 -I "$HERE/make-apk.py" "\$d/BakaSU_v4.2.0-rc3_35271-arm64-v8a-release.apk" 735 v2 lib/arm64-v8a/libkernelsu.so >/dev/null
+# FAKE_ARM64_APKS=<n>: n arm64-v8a APKs instead of one
+for i in \$(seq 1 "\${FAKE_ARM64_APKS:-1}"); do
+    python3 -I "$HERE/make-apk.py" "\$d/BakaSU_v4.2.0-rc3_35271-arm64-v8a-release\${i#1}.apk" 735 v2 lib/arm64-v8a/libkernelsu.so >/dev/null
+done
 python3 -I "$HERE/make-apk.py" "\$d/BakaSU_v4.2.0-rc3_35271-x86_64-release.apk" 735 v2 lib/x86_64/libkernelsu.so >/dev/null
 EOF
     git add -A && GIT_AUTHOR_NAME="Third Party" GIT_AUTHOR_EMAIL=third@example.org GIT_COMMITTER_NAME="Third Party" \
@@ -343,6 +348,11 @@ check "build: an image member written through a lower layer's symlink is refused
      && ! ls -d "$W"/job/ddk.* >/dev/null 2>&1'
 check "build: missing signing setting refused by name before any build" \
     '[ "$b1n" != 0 ] && grep -q "SIGN_KEY_PASSWORD is not set" "$W/logs/b1-nosign" && [ ! -e "$W/logs/build-env" ]'
+bmode b1-lkm FAKE_CHROOT_FAIL=1; b1k=$?
+check "build: a failed module build stops the job before build-user, nothing signed, images removed" \
+    '[ "$b1k" != 0 ] && grep -q "kernelsu.ko for fixture-a failed" "$W/logs/b1-lkm" \
+     && [ "$(tr "\n" " " < "$W/logs/build-modes")" = "prepare-user " ] && ! grep -q "^apksigner sign" "$W/logs/argv" \
+     && [ ! -e "$W/job/signed/manager.apk" ] && ! ls -d "$W"/job/ddk.* >/dev/null 2>&1'
 bmode b1-badpw FIXTURE_STORE_PW=other; b1p=$?
 check "build: signing failure fails the build, no signed APK, passwords not logged" \
     '[ "$b1p" != 0 ] && grep -q "apksigner sign failed" "$W/logs/b1-badpw" && [ ! -e "$W/job/signed/manager.apk" ] \
@@ -386,6 +396,9 @@ smode s1-rw; s1w=$?
 chmod a-w "$BT"
 check "sign: an apksigner the caller can write is refused, nothing signed" \
     '[ "$s1w" != 0 ] && grep -q "can write $BT" "$W/logs/s1-rw" && [ ! -e "$W/s/.ci-out/manager.apk" ] && ! grep -q "^apksigner" "$W/logs/argv"'
+smode s1-verify FAKE_VERIFY_FAIL=1; s1v=$?
+check "sign: an APK that apksigner verify rejects fails the step" \
+    '[ "$s1v" != 0 ] && grep -q "apksigner verify failed" "$W/logs/s1-verify" && grep -q "^apksigner verify " "$W/logs/argv"'
 rm -rf "$W/s"; mkdir -p "$W/s/.ci-out"; mkapk "$W/s/real.apk" 735 v2 > /dev/null; ln -s ../real.apk "$W/s/.ci-out/manager-unsigned.apk"
 : > "$W/logs/argv"
 ( cd "$W" && env SIGN_KEYSTORE_B64="$(printf 'keystore' | base64)" SIGN_KEY_ALIAS=fixture SIGN_STORE_PASSWORD="$STORE_PW" \
@@ -486,6 +499,17 @@ mkwf "$W/pins" 20261202 fixture-a fixture-c
 check "ddk-pins.sh: a KMI without an image for the release fails, naming it" \
     '[ "$pinsm" != 0 ] && grep -q "no image ylarod/ddk-min:fixture-c-20261202" "$W/logs/pins-missing" && ! grep -q "^DDK_IMAGES" "$W/logs/pins-missing"'
 
+for n in 0 2; do
+    git clone -q "$W/b3" "$W/b11-$n"
+    buser "$W/b11-$n" FAKE_ARM64_APKS="$n" > "$W/logs/b11-$n" 2>&1; echo $? > "$W/logs/b11-$n.rc"
+done
+check "build-user: no arm64-v8a release APK from Gradle fails, nothing repacked" \
+    '[ "$(cat "$W/logs/b11-0.rc")" != 0 ] && grep -q "expected one arm64-v8a release APK in manager/app/build/outputs/apk/release, found 0" "$W/logs/b11-0" \
+     && [ ! -e "$W/b11-0/.ci-out/manager-unsigned.apk" ]'
+check "build-user: two arm64-v8a release APKs from Gradle fail, nothing repacked" \
+    '[ "$(cat "$W/logs/b11-2.rc")" != 0 ] && grep -q "expected one arm64-v8a release APK in manager/app/build/outputs/apk/release, found 2" "$W/logs/b11-2" \
+     && [ ! -e "$W/b11-2/.ci-out/manager-unsigned.apk" ]'
+
 echo "--- build-user mode: rustup-init download into an empty rust home"
 git clone -q "$W/b3" "$W/b5"
 printf '#!/bin/sh\necho ran > "%s/logs/rustup-init-ran"\n' "$W" > "$W/rustup-init.other"
@@ -579,6 +603,15 @@ check "release: existing tag refused" 'failed tag-exists && said tag-exists "tag
 PREP='printf "{\"7\": {\"id\": 7, \"tag_name\": \"v4.2.0-rc3-ci9\", \"draft\": false}}" > "$FAKE_FORGE/releases.json"' \
     rcase rel-exists "$B" "$U0" "$W/a735.apk"
 check "release: existing release refused" 'failed rel-exists && said rel-exists "release v4.2.0-rc3-ci9 exists"'
+rcase base-unknown "$X" "$U0" "$W/a735.apk" BASE_SHA="$X"
+check "release: a dispatched commit the fork main does not have is refused, no release" \
+    'failed base-unknown && said base-unknown "base $X not in main" && [ "$(nrel)" = 0 ] && ! grep -q "^curl .* -X POST " "$W/r/base-unknown/argv"'
+PREP='git -C "$W/f" push -q "$W/origin.git" "$NS:refs/heads/side"' rcase base-off-main "$NS" "$U0" "$W/a735.apk" BASE_SHA="$NS"
+check "release: a dispatched commit on another branch than main is refused, no release" \
+    'failed base-off-main && said base-off-main "base $NS not in main" && [ "$(nrel)" = 0 ] && ! grep -q "^curl .* -X POST " "$W/r/base-off-main/argv"'
+PREP=': > "$W/fake-version-name"' rcase no-version "$B" "$U0" "$W/a735.apk"
+check "release: an APK whose versionName cannot be read is refused, no release" \
+    'failed no-version && said no-version "cannot read package/version from the APK" && [ "$(nrel)" = 0 ] && [ "$(tagsha -ci9)" = "" ]'
 rcase bad-src "not-a-sha" "$U0" "$W/a735.apk"
 check "release: bad source sha refused" 'failed bad-src && said bad-src "bad source sha"'
 rcase bad-up "$B" "${U0:0:39}" "$W/a735.apk"
