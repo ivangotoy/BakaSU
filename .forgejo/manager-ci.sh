@@ -538,9 +538,12 @@ if more > 0:
 print("\n\nChanges since %s:\n\x60\x60\x60\n%s\n\x60\x60\x60" % (sys.argv[1], "\n".join(lines)), end="")' "$prev" "$count" < "$AUTH_DIR/notes"
 }
 NOTES="$(release_notes)" || NOTES=""
-BODY="$(printf 'BakaSU manager %s (versionCode %s, package %s, %s only)\nBuilt by manager-release #%s from %s\nUpstream merged: Baka-SU/BakaSU@%s %s\n\nAPK sha256: %s  %s\nSigning certificate sha256: %s\nKernelSU dynamic manager signature: size %s (0x%x) hash %s' \
+# the KMIs of the kernelsu.ko modules ksud embeds: build mode built one per DDK_IMAGES entry
+LKM_KMIS=""
+for e in $DDK_IMAGES; do LKM_KMIS="$LKM_KMIS ${e%%@*}"; done
+BODY="$(printf 'BakaSU manager %s (versionCode %s, package %s, %s only)\nBuilt by manager-release #%s from %s\nUpstream merged: Baka-SU/BakaSU@%s %s\n\nAPK sha256: %s  %s\nSigning certificate sha256: %s\nKernelSU dynamic manager signature: size %s (0x%x) hash %s\nKernel modules (DDK %s):%s' \
     "$VERSION_NAME" "$VC" "$PKG" "$ABI" "$RUN_NUMBER" "$SRC_SHA" "$UPSTREAM_BRANCH" "$UP_SHA" \
-    "$APK_SHA" "$APK_NAME" "$CERT_SHA" "$CERT_SIZE" "$CERT_SIZE" "$CERT_SHA")$NOTES"
+    "$APK_SHA" "$APK_NAME" "$CERT_SHA" "$CERT_SIZE" "$CERT_SIZE" "$CERT_SHA" "$DDK_RELEASE" "$LKM_KMIS")$NOTES"
 REQ="$(python3 -I -c 'import json,sys;print(json.dumps({"tag_name":sys.argv[1],"target_commitish":"main","name":sys.argv[2],"body":sys.argv[3],"draft":True}))' "$TAG" "BakaSU $TAG" "$BODY")"
 RELEASE_ID="$(api POST /releases -H 'Content-Type: application/json' -d "$REQ" | jget id)"
 log "draft release $RELEASE_ID, uploading $APK_NAME"

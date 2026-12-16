@@ -584,6 +584,9 @@ check "release: main unchanged (the release pushes nothing)" 'main_is ok "$B" &&
 read -r csize csha < "$W/a735.want"
 check "release: body carries the kernel signature size and hash" 'rel body | grep -qF "size $csize (0x2df) hash $csha"'
 check "release: without an earlier fork release tag the body lists no commits" '! rel body | grep -q "Changes since"'
+kmis_want="$(sed -n '/^DDK_IMAGES="$/,/^"$/s/@sha256:.*//p' "$CI" | tr '\n' ' ')"
+check "release: body names the DDK release and the KMI of every embedded module" \
+    '[ -n "$kmis_want" ] && rel body | grep -qx "Kernel modules (DDK $REL): ${kmis_want% }"'
 check "release: curl reads the token from a header file" 'grep -q "^curl .* -H @" "$W/r/ok/argv"'
 check "release: reads are retried, writes are not" \
     'grep -q "^curl .* --retry 3 -X GET " "$W/r/ok/argv" && ! grep -qE "^curl .* --retry .* -X (POST|PATCH|DELETE) " "$W/r/ok/argv"'
@@ -658,6 +661,8 @@ PREP='git -C "$W/f" push -q "$W/origin.git" "$N3:refs/heads/main" "$B:refs/tags/
 notes_want="$(printf 'Changes since v4.2.0-ci10:\n```\n%s fork change three\n%s fork change two\n```' "${N3:0:12}" "${N2:0:12}")"
 check "release: body ends with the first-parent commits since the previous fork release tag, without backticks or control characters" \
     'ok notes && rel body | head -n 1 | grep -q "^BakaSU manager " && [ "$(rel body | tail -n 5)" = "$notes_want" ]'
+check "release: the module line comes before the commit list" \
+    '[ "$(rel body | grep -n -e "^Kernel modules (DDK " -e "^Changes since " | cut -d: -f2 | cut -c1-6 | tr "\n" " ")" = "Kernel Change " ]'
 PREP='git -C "$W/f" push -q "$W/origin.git" "$N3:refs/heads/main" "$N1:refs/tags/v4.2.0-ci10"' \
     rcase notes-fetch-fail "$N3" "$U0" "$W/a735.apk" BASE_SHA="$N3" FAKE_GIT_FAIL="origin +refs/tags/"
 check "release: a failed fetch of the fork tags publishes the release without the commit list" \

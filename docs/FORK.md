@@ -11,14 +11,14 @@ are kept as they are and do not run here.
   `<upstream versionName>-ci<run number>`. Upstream also ships armeabi-v7a, x86_64 and
   universal APKs and x86_64 kernel modules; this fork does not build those.
 - `ksud` (aarch64) inside the APK embeds `ksuinit` and a `kernelsu.ko` for every KMI of
-  upstream's `.github/workflows/build-lkm.yml`: android12-5.10, android13-5.10,
-  android13-5.15, android14-5.15, android14-6.1, android15-6.6, android16-6.12,
-  android17-6.18. The modules are built in upstream's DDK images
+  upstream's `.github/workflows/build-lkm.yml`; each release body names them in its line
+  `Kernel modules (DDK <ddk_release>): <kmi> ...`. The modules are built in upstream's DDK images
   (`ghcr.io/ylarod/ddk-min:<kmi>-<ddk_release>`), pinned by digest in
   `.forgejo/manager-ci.sh`.
 - The release body lists the version, versionCode, the built commit, the upstream commit it
-  contains, the APK sha256 and the signing certificate, then the commits of `main` (first
-  parent, the newest 50) since the previous fork release in the built commit.
+  contains, the APK sha256, the signing certificate and the KMIs of the embedded modules, then
+  the commits of `main` (first parent, the newest 50) since the previous fork release in the
+  built commit.
 
 ## Signing certificate
 
