@@ -103,6 +103,7 @@ printf '#!/bin/sh\n[ "$1" = --print-resource-dir ] && echo "%s"\n' "$RES" \
 for t in aapt2 apksigner zipalign; do printf '#!/bin/sh\necho "wrong build-tools" >&2; exit 1\n' > "$SDK/build-tools/9.0.0/$t"; done
 cat > "$BT/aapt2" <<'EOF'
 #!/bin/sh
+[ ! -e "$(dirname "$0")/fake-aapt2-fail" ] || { echo "aapt2: cannot load the APK (fake-aapt2-fail)" >&2; exit 1; }
 echo "package: name='com.example.manager' versionCode='35271' versionName='$(cat "$(dirname "$0")/fake-version-name" 2>/dev/null || echo v4.2.0-rc3-ci5)' platformBuildVersionName='17'"
 EOF
 # release runs aapt2 from the build-writable SDK: it must never get the release token
@@ -137,8 +138,9 @@ EOF
 printf '#!/bin/sh\nprintf "%%s\\n" "kill $*" >> "%s/logs/bare-kill"\nexit 0\n' "$W" > "$W/bin/kill"
 printf '#!/bin/sh\nexec tr -d "\\r"\n' > "$W/bin/dos2unix"
 chmod +x "$W"/bin/* "$W/rust/cargo/bin/rustup" "$BT"/* "$SDK"/build-tools/9.0.0/* "$SDK"/ndk/*/toolchains/llvm/prebuilt/*/bin/*
-# aapt2 reads the versionName a release case writes there (the link dangles until then)
-ln -s "$W/fake-version-name" "$BT/fake-version-name"
+# aapt2 reads the versionName a release case writes there, and fails while fake-aapt2-fail exists
+# (release runs it with an empty environment; the links dangle until a case writes them)
+ln -s "$W/fake-version-name" "$BT/fake-version-name"; ln -s "$W/fake-aapt2-fail" "$BT/fake-aapt2-fail"
 # the runner mounts the SDK read-only: the signing step refuses an apksigner the build user can write
 chmod -R a-w "$BT"
 # a bare kill in a bash script is the shell builtin, which the PATH stub never sees: every bash
@@ -556,7 +558,7 @@ rcase() {
     mkdir -p "$d/src/.ci-out" "$d/signed"; rm -rf "$W/forge"; mkdir -p "$W/forge"; fresh_origin
     printf '%s\n%s\n' "$src" "$up" > "$d/src/.ci-out/src"
     cp "$apk" "$d/signed/manager.apk"
-    rm -f "$W/fake-version-name"
+    rm -f "$W/fake-version-name" "$W/fake-aapt2-fail"
     [ -z "${PREP:-}" ] || ( cd "$d" && eval "$PREP" )
     : > "$W/logs/argv"
     ( cd "$d" && env RELEASE_TOKEN="$TOKEN" RUN_NUMBER=9 SERVER_URL="$SERVER" REPOSITORY="$REPOSITORY" BASE_SHA="$B" \
@@ -622,6 +624,15 @@ check "release: a dispatched commit on another branch than main is refused, no r
 PREP=': > "$W/fake-version-name"' rcase no-version "$B" "$U0" "$W/a735.apk"
 check "release: an APK whose versionName cannot be read is refused, no release" \
     'failed no-version && said no-version "cannot read package/version from the APK" && [ "$(nrel)" = 0 ] && [ "$(tagsha -ci9)" = "" ]'
+PREP=': > "$W/fake-aapt2-fail"' rcase aapt2-fail "$B" "$U0" "$W/a735.apk"
+check "release: an APK aapt2 cannot read is refused by name, no release" \
+    'failed aapt2-fail && said aapt2-fail "cannot read package/version from the APK" && [ "$(nrel)" = 0 ]'
+mkapk "$W/anone.apk" 735 none
+rcase cert-none "$B" "$U0" "$W/anone.apk"
+check "release: an APK without a v2 signature is refused by name, no release" \
+    'failed cert-none && said cert-none "cannot read the APK signing certificate" && [ "$(nrel)" = 0 ]'
+PREP='printf "%s\n" "$B" > src/.ci-out/src' rcase src-short "$B" "$U0" "$W/a735.apk"
+check "release: a src without the upstream line is refused by name" 'failed src-short && said src-short "bad upstream sha" && [ "$(nrel)" = 0 ]'
 rcase bad-src "not-a-sha" "$U0" "$W/a735.apk"
 check "release: bad source sha refused" 'failed bad-src && said bad-src "bad source sha"'
 rcase bad-up "$B" "${U0:0:39}" "$W/a735.apk"

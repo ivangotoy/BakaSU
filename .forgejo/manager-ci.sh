@@ -458,7 +458,9 @@ SIGNED="$(dirname "$REL")/signed"
 [ -d "$OUT" ] && [ ! -L "$OUT" ] || die "$OUT is not a directory"
 [ -d "$SIGNED" ] && [ ! -L "$SIGNED" ] || die "$SIGNED is not a directory"
 regular "$OUT/src"; regular "$SIGNED/manager.apk"
-{ read -r SRC_SHA; read -r UP_SHA; } < "$OUT/src"
+# a short file reads as empty values and is refused by name below (a read at EOF fails under set -e)
+SRC_SHA="" UP_SHA=""
+{ read -r SRC_SHA; read -r UP_SHA; } < "$OUT/src" || :
 [[ "$SRC_SHA" =~ ^[0-9a-f]{40}$ ]] || die "bad source sha"
 [[ "$UP_SHA" =~ ^[0-9a-f]{40}$ ]] || die "bad upstream sha"
 [ "$SRC_SHA" = "$BASE_SHA" ] || die "built sha $SRC_SHA is not the dispatched $BASE_SHA"
@@ -474,13 +476,14 @@ chmod 0644 "$APK_SRC"
 # the build user can write the SDK, so its aapt2 is build output too: it runs as the build user,
 # with an empty environment (no release token), and reads the APK through its stdin
 BADGING="$(setpriv --reuid="$BUILD_UID" --regid="$BUILD_UID" --clear-groups \
-    env -i "$(build_tool aapt2)" dump badging /dev/stdin < "$APK_SRC" | sed -n 1p)"
+    env -i "$(build_tool aapt2)" dump badging /dev/stdin < "$APK_SRC" | sed -n 1p)" || BADGING=""
 VERSION_NAME="$(printf '%s' "$BADGING" | sed -n "s/.* versionName='\([^']*\)'.*/\1/p")"
 VC="$(printf '%s' "$BADGING" | sed -n "s/.* versionCode='\([0-9]*\)'.*/\1/p")"
 PKG="$(printf '%s' "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
 [ -n "$VERSION_NAME" ] && [ -n "$VC" ] && [ -n "$PKG" ] || die "cannot read package/version from the APK"
 git show "$BASE_SHA:.forgejo/apk-cert.py" > "$AUTH_DIR/apk-cert.py"
-read -r CERT_SIZE CERT_SHA < <(python3 -I "$AUTH_DIR/apk-cert.py" "$APK_SRC")
+CERT_SIZE="" CERT_SHA=""
+read -r CERT_SIZE CERT_SHA < <(python3 -I "$AUTH_DIR/apk-cert.py" "$APK_SRC") || :
 [[ "$CERT_SHA" =~ ^[0-9a-f]{64}$ ]] || die "cannot read the APK signing certificate"
 # kernel/manager/apk_sign.c rejects a signing certificate larger than CERT_MAX_LENGTH (1024)
 [ "$CERT_SIZE" -le 1024 ] || die "signing certificate is $CERT_SIZE bytes; the kernel accepts at most 1024"
