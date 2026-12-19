@@ -29,9 +29,11 @@ the kernel checks it (`kernel/manager/apk_sign.c`):
 - sha256 `572983b8a1be2134c6768f6505109ebe45f0796d78004a700c6d321c41e0efc8`
 
 The embedded `kernelsu.ko` modules accept only a manager with this certificate. A kernel
-built from `kernel/` accepts it when built with
-`KSU_EXPECTED_SIZE=0x2d5 KSU_EXPECTED_HASH=572983b8a1be2134c6768f6505109ebe45f0796d78004a700c6d321c41e0efc8`
-(the values the release pipeline passes for the embedded modules).
+built from `kernel/` always accepts it as a built-in manager signature
+(`EXPECTED_SIZE_IVANGOTOY` / `EXPECTED_HASH_IVANGOTOY` in `kernel/manager/manager_sign.h`), also
+with `CONFIG_KSU_MULTI_MANAGER_SUPPORT` off: the kernel recognises the manager at boot without
+`ksud` or a dynamic manager entry, and keeps `/data/adb/ksud` writable for it, so the manager
+can install its own `ksud`.
 
 ## Checking a downloaded APK
 

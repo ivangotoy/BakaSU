@@ -33,6 +33,8 @@ struct sdesc {
 
 static apk_sign_key_t apk_sign_keys[] = {
     { EXPECTED_SIZE_BAKASU, EXPECTED_HASH_BAKASU }, /* Baka-SU/BakaSU */
+    // fork releases, also without multi manager support: crowned at boot without ksud
+    { EXPECTED_SIZE_IVANGOTOY, EXPECTED_HASH_IVANGOTOY }, /* ivangotoy/BakaSU */
 #ifdef EXPECTED_PR_BUILD_SIZE
     { EXPECTED_PR_BUILD_SIZE, EXPECTED_PR_BUILD_HASH }, // PR build random hash
 #endif
