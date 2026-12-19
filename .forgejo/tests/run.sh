@@ -93,13 +93,17 @@ mkdir -p "$W/rust/cargo/bin"
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "rustup $*" >> "%s/logs/argv"\n' "$W" > "$W/rust/cargo/bin/rustup"
 # Android SDK: two build-tools versions (version sort must pick 36.0.0), NDK with a no-op strip
 SDK="$W/sdk" BT="$W/sdk/build-tools/36.0.0"
-mkdir -p "$BT" "$SDK/build-tools/9.0.0" "$SDK/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin"
-printf '#!/bin/sh\nexit 0\n' > "$SDK/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+# the NDK manager-ci.sh exports for ksud and llvm-strip must be the one Gradle builds the app with
+NDK="$(sed -n 's/^NDK_VERSION=//p' "$CI")"
+CAT_NDK="$(sed -n 's/^ndk = "\(.*\)"$/\1/p' "$TREE/manager/gradle/libs.versions.toml")"
+check "manager-ci.sh NDK_VERSION equals the ndk of manager/gradle/libs.versions.toml" '[ -n "$NDK" ] && [ "$NDK" = "$CAT_NDK" ]'
+mkdir -p "$BT" "$SDK/build-tools/9.0.0" "$SDK/ndk/$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+printf '#!/bin/sh\nexit 0\n' > "$SDK/ndk/$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
 # NDK clang: only --print-resource-dir, for the builtins archive ksuinit links
-RES="$SDK/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/21"
+RES="$SDK/ndk/$NDK/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/21"
 mkdir -p "$RES/lib/linux" && : > "$RES/lib/linux/libclang_rt.builtins-aarch64-android.a"
 printf '#!/bin/sh\n[ "$1" = --print-resource-dir ] && echo "%s"\n' "$RES" \
-    > "$SDK/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+    > "$SDK/ndk/$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
 for t in aapt2 apksigner zipalign; do printf '#!/bin/sh\necho "wrong build-tools" >&2; exit 1\n' > "$SDK/build-tools/9.0.0/$t"; done
 cat > "$BT/aapt2" <<'EOF'
 #!/bin/sh

@@ -41,7 +41,7 @@ RUSTUP_INIT_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6
 RUST_TOOLCHAIN=nightly-2026-11-15
 KSUD_TARGET=aarch64-linux-android
 ABI=arm64-v8a
-NDK_VERSION=29.0.14206865
+NDK_VERSION=30.0.16248370
 BUILD_UID=1000
 OUT="$WORK/.ci-out"
 # kernelsu.ko: upstream ddk-lkm.yml (arm64, ddk_release $DDK_RELEASE) for every KMI of build-lkm.yml,
