@@ -21,9 +21,7 @@
 #include "manager/apk_sign.h"
 #include "manager/manager_identity.h"
 #include "policy/app_profile.h"
-#ifdef CONFIG_KSU_MULTI_MANAGER_SUPPORT
 #include "feature/dynamic_manager.h"
-#endif
 #include "klog.h" // IWYU pragma: keep
 #include "manager_sign.h"
 #include "compat/kernel_compat.h"
@@ -173,7 +171,6 @@ static bool check_block(struct file *fp, loff_t *pos, loff_t block_end, u8 *matc
         }
     }
 
-#ifdef CONFIG_KSU_MULTI_MANAGER_SUPPORT
     if (!signature_valid && ksu_is_dynamic_manager_enabled()) {
         sign_key = ksu_get_dynamic_manager_sign();
         if (certificate_size == sign_key.size && strcmp(sign_key.sha256, hash_str) == 0) {
@@ -182,7 +179,6 @@ static bool check_block(struct file *fp, loff_t *pos, loff_t block_end, u8 *matc
             signature_valid = true;
         }
     }
-#endif
     return signature_valid;
 }
 

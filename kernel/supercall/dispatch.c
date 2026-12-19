@@ -33,7 +33,7 @@
 #ifdef CONFIG_KSU_TRACEPOINT_HOOK
 #include "hook/tp_marker.h"
 #endif
-#if defined(CONFIG_KSU_MULTI_MANAGER_SUPPORT) && !defined(CONFIG_KSU_DISABLE_MANAGER)
+#ifndef CONFIG_KSU_DISABLE_MANAGER
 #include "feature/dynamic_manager.h"
 #endif
 #include "policy/app_profile.h"
@@ -1064,7 +1064,7 @@ static int do_get_hook_type(void __user *arg)
 
 static int do_dynamic_manager(void __user *arg)
 {
-#if !defined(CONFIG_KSU_MULTI_MANAGER_SUPPORT) || defined(CONFIG_KSU_DISABLE_MANAGER)
+#ifdef CONFIG_KSU_DISABLE_MANAGER
     return -EOPNOTSUPP;
 #else
     struct ksu_dynamic_manager_cmd cmd;
