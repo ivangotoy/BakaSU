@@ -9,7 +9,7 @@ are kept as they are and do not run here.
 
 - One APK per release, **arm64-v8a only**: `BakaSU-<tag>-arm64-v8a.apk`, tag
   `<upstream versionName>-ci<run number>`. Upstream also ships armeabi-v7a, x86_64 and
-  universal APKs and x86_64 kernel modules; this fork does not build those.
+  universal APKs, a Wear OS manager and x86_64 kernel modules; this fork does not build those.
 - `ksud` (aarch64) inside the APK embeds `ksuinit` and a `kernelsu.ko` for every KMI of
   upstream's `.github/workflows/build-lkm.yml`; each release body names them in its line
   `Kernel modules (DDK <ddk_release>): <kmi> ...`. The modules are built in upstream's DDK images

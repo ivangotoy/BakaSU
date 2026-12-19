@@ -198,7 +198,7 @@ git clone -q "$W/upstream.git" "$W/f"
 #!/usr/bin/env bash
 printf '%s\n' "gradlew \$*" >> "$W/logs/argv"
 env > "$W/logs/gradle-env"
-d=app/build/outputs/apk/release; mkdir -p "\$d"
+d=mobile/build/outputs/apk/release; mkdir -p "\$d"
 # FAKE_ARM64_APKS=<n>: n arm64-v8a APKs instead of one
 for i in \$(seq 1 "\${FAKE_ARM64_APKS:-1}"); do
     python3 -I "$HERE/make-apk.py" "\$d/BakaSU_v4.2.0-rc3_35271-arm64-v8a-release\${i#1}.apk" 735 v2 lib/arm64-v8a/libkernelsu.so >/dev/null
@@ -447,6 +447,8 @@ check "build-user: unsigned, aligned manager-unsigned.apk with ksud written" \
 check "build-user: fork -ciN tags dropped, upstream tags kept" '[ "$(git -C "$W/b3" tag -l | tr "\n" " ")" = "v4.2.0-rc3 " ]'
 check "build-user: only the arm64-v8a APK is repacked" \
     '[ "$(find "$W/b3/manager/app/build/outputs/apk/release" -name "*.apk" | wc -l)" = 1 ]'
+check "build-user: Gradle builds only the mobile manager" \
+    '[ "$(grep "^gradlew " "$W/logs/argv")" = "gradlew --no-daemon :mobile:assembleRelease -Pcommit=$B3" ]'
 check "build-user: never signs (no apksigner, no signing setting needed)" '! grep -q "^apksigner" "$W/logs/argv"'
 check "build-user: no manager.apk left in .ci-out" '[ ! -e "$O/manager.apk" ]'
 check "prepare-user: the pinned images are fetched into the cache, every file by its sha256" \
@@ -532,10 +534,10 @@ for n in 0 2; do
     buser "$W/b11-$n" FAKE_ARM64_APKS="$n" > "$W/logs/b11-$n" 2>&1; echo $? > "$W/logs/b11-$n.rc"
 done
 check "build-user: no arm64-v8a release APK from Gradle fails, nothing repacked" \
-    '[ "$(cat "$W/logs/b11-0.rc")" != 0 ] && grep -q "expected one arm64-v8a release APK in manager/app/build/outputs/apk/release, found 0" "$W/logs/b11-0" \
+    '[ "$(cat "$W/logs/b11-0.rc")" != 0 ] && grep -q "expected one arm64-v8a release APK in manager/mobile/build/outputs/apk/release, found 0" "$W/logs/b11-0" \
      && [ ! -e "$W/b11-0/.ci-out/manager-unsigned.apk" ]'
 check "build-user: two arm64-v8a release APKs from Gradle fail, nothing repacked" \
-    '[ "$(cat "$W/logs/b11-2.rc")" != 0 ] && grep -q "expected one arm64-v8a release APK in manager/app/build/outputs/apk/release, found 2" "$W/logs/b11-2" \
+    '[ "$(cat "$W/logs/b11-2.rc")" != 0 ] && grep -q "expected one arm64-v8a release APK in manager/mobile/build/outputs/apk/release, found 2" "$W/logs/b11-2" \
      && [ ! -e "$W/b11-2/.ci-out/manager-unsigned.apk" ]'
 
 echo "--- build-user mode: rustup-init download into an empty rust home"

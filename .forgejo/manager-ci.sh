@@ -362,14 +362,19 @@ if [ "$MODE" = build-user ]; then
     mkdir -p "target/$KSUD_TARGET/release"
     cp -f "userspace/ksud/target/$KSUD_TARGET/release/ksud" "target/$KSUD_TARGET/release/ksud"
 
-    # manager APK (upstream build-manager.yml build-manager job)
+    # manager APK (upstream build-manager.yml build-manager job, the mobile variant; the wear
+    # manager is not released here)
     export GRADLE_USER_HOME="${GRADLE_USER_HOME:-/ci/gradle}"
     log "building the manager APK"
-    (cd manager && chmod +x gradlew && ./gradlew --no-daemon assembleRelease -Pcommit="$SRC_SHA" >&2)
-    d=manager/app/build/outputs/apk/release
+    (cd manager && chmod +x gradlew && ./gradlew --no-daemon :mobile:assembleRelease -Pcommit="$SRC_SHA" >&2)
+    d=manager/mobile/build/outputs/apk/release
     mapfile -t apks < <(find "$d" -maxdepth 1 -name "*-$ABI-release*.apk")
     [ "${#apks[@]}" = 1 ] || die "expected one $ABI release APK in $d, found ${#apks[@]}"
-    find "$d" -maxdepth 1 -name '*.apk' ! -path "${apks[0]}" -delete
+    # upstream's repacker reads manager/app/build/outputs/apk/<type>, where upstream's
+    # repack-manager job copies the APK: only the $ABI one goes there
+    stage=manager/app/build/outputs/apk/release
+    rm -rf "$stage"; mkdir -p "$stage"
+    cp -f "${apks[0]}" "$stage/"
 
     # repack with ksud and zipalign (upstream build-manager.yml repack-manager job, without the
     # signing: root signs after this user's processes are gone)
