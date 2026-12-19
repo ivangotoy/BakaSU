@@ -104,6 +104,13 @@ RES="$SDK/ndk/$NDK/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/21"
 mkdir -p "$RES/lib/linux" && : > "$RES/lib/linux/libclang_rt.builtins-aarch64-android.a"
 printf '#!/bin/sh\n[ "$1" = --print-resource-dir ] && echo "%s"\n' "$RES" \
     > "$SDK/ndk/$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+# static libc.a with bionic's Rust std (an nm listing here): objcopy --weaken-symbol, nm prints it
+mkdir -p "$SDK/ndk/$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android"
+printf '0000000000000000 T towlower\n0000000000000000 T rust_eh_personality\n' \
+    > "$SDK/ndk/$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc.a"
+printf '#!/bin/sh\nprintf "%%s\\n" "llvm-objcopy $*" >> "%s/logs/argv"\nsed "s/ T ${1#--weaken-symbol=}$/ W ${1#--weaken-symbol=}/" "$2" > "$3"\n' "$W" \
+    > "$SDK/ndk/$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objcopy"
+printf '#!/bin/sh\ncat "$2"\n' > "$SDK/ndk/$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
 for t in aapt2 apksigner zipalign; do printf '#!/bin/sh\necho "wrong build-tools" >&2; exit 1\n' > "$SDK/build-tools/9.0.0/$t"; done
 cat > "$BT/aapt2" <<'EOF'
 #!/bin/sh
@@ -458,6 +465,10 @@ check "build-user: ksuinit built static with upstream flags, in bin/aarch64 befo
      && ! grep -q "^RUSTFLAGS=" "$W/logs/cargo-env" && grep -qx ksuinit "$W/logs/ksud-assets" \
      && [ "$(cat "$W/b3/userspace/ksud/bin/aarch64/ksuinit")" = ksuinit ] \
      && [ "$(grep "^cargo " "$W/logs/argv" | cut -d" " -f3-6 | tr "\n" "|")" = "build --locked --package ksuinit|build --locked --release --target|" ]'
+check "build-user: ksuinit links an NDK libc.a copy with only rust_eh_personality weakened (r30 duplicate symbol)" \
+    'L="$W/b3/userspace/ksuinit/target/ndk-libc" && grep -q "^RUSTFLAGS=.* -L native=$L -C link-arg=" "$W/logs/cargo-ksuinit-env" \
+     && grep -q "^llvm-objcopy --weaken-symbol=rust_eh_personality .*/sysroot/usr/lib/aarch64-linux-android/libc.a $L/libc.a$" "$W/logs/argv" \
+     && grep -qx "0000000000000000 W rust_eh_personality" "$L/libc.a" && grep -qx "0000000000000000 T towlower" "$L/libc.a"'
 : > "$W/logs/argv"
 ( cd "$W" && env BASE_SHA="$B3" FAKE_GHCR="$W/ghcr" CI_DDK_CACHE="$W/dc-b3" bash "$W/ci-good.sh" prepare-user "$W/b3" ) > "$W/logs/b3-again" 2>&1
 b3a=$?

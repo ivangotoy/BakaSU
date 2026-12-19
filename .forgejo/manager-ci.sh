@@ -349,7 +349,14 @@ if [ "$MODE" = build-user ]; then
         . .github/scripts/setup-rust-build.sh "$KSUD_TARGET" 26
         BUILTINS="$("$CLANG_PATH" --print-resource-dir)/lib/linux/libclang_rt.builtins-aarch64-android.a"
         [ -f "$BUILTINS" ] || die "$BUILTINS not found"
-        export RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wno-unused-command-line-argument -C link-arg=$BUILTINS"
+        # NDK r30's static libc.a embeds bionic's Rust (ICU4X behind towlower) with its own std, whose
+        # rust_eh_personality clashes with ksuinit's: link a copy where only that symbol is weak
+        LIBC_DIR="$WORK/userspace/ksuinit/target/ndk-libc"
+        mkdir -p "$LIBC_DIR"
+        "$LLVM_BIN/llvm-objcopy" --weaken-symbol=rust_eh_personality "$LLVM_PATH/sysroot/usr/lib/$KSUD_TARGET/libc.a" "$LIBC_DIR/libc.a"
+        [ "$("$LLVM_BIN/llvm-nm" --defined-only "$LIBC_DIR/libc.a" 2>/dev/null | grep -c ' W rust_eh_personality$')" -ge 1 ] \
+            || die "NDK $NDK_VERSION libc.a has no rust_eh_personality to weaken: drop the ndk-libc copy"
+        export RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wno-unused-command-line-argument -L native=$LIBC_DIR -C link-arg=$BUILTINS"
         cd userspace/ksuinit && cargo "+$RUST_TOOLCHAIN" build --locked --package ksuinit --target "$KSUD_TARGET" --release >&2
     )
     cp -f "userspace/ksuinit/target/$KSUD_TARGET/release/ksuinit" userspace/ksud/bin/aarch64/ksuinit
