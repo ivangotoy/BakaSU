@@ -73,6 +73,7 @@ the repository:
   `.github/workflows/build-lkm.yml` differs from the KMIs of `DDK_IMAGES`. To update the pins,
   run `.forgejo/ddk-pins.sh <ddk_release>` (needs network access to ghcr.io) and replace the
   `DDK_RELEASE`, `DDK_REPO` and `DDK_IMAGES` lines of `.forgejo/manager-ci.sh` with its output.
+  An image published as an index of platforms is pinned by its linux/amd64 image manifest.
 - the signed APK's certificate is not the one above (`MANAGER_CERT_SIZE`,
   `MANAGER_CERT_SHA256` in `.forgejo/manager-ci.sh`), or is larger than the 1024 bytes the
   kernel accepts.

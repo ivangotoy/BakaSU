@@ -37,13 +37,28 @@ TOKEN="$(curl -fsS --connect-timeout 30 --max-time 120 --retry 3 "https://ghcr.i
     | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["token"])')" || die "no ghcr.io pull token"
 (umask 077; printf 'Authorization: Bearer %s\n' "$TOKEN" > "$D/auth")
 IMAGES=""
+MANIFEST='application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json'
+INDEX='application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json'
 for kmi in $KMIS; do
-    curl -fsS --connect-timeout 30 --max-time 120 --retry 3 -H "@$D/auth" \
-        -H 'Accept: application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json' \
+    curl -fsS --connect-timeout 30 --max-time 120 --retry 3 -H "@$D/auth" -H "Accept: $MANIFEST, $INDEX" \
         -o "$D/manifest" "https://ghcr.io/v2/$REPO/manifests/$kmi-$REL" || die "no image $REPO:$kmi-$REL"
-    # manager-ci.sh unpacks one image manifest (config + layers), not an index of platforms
-    python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(not (isinstance(m.get("config"), dict) and isinstance(m.get("layers"), list)))' \
-        "$D/manifest" || die "$REPO:$kmi-$REL is not an image manifest"
+    # manager-ci.sh unpacks one image manifest (config + layers): a tag that names an index of
+    # platforms is pinned by the digest of its linux/amd64 image manifest, fetched by that digest
+    inner="$(python3 -I -c 'import json,re,sys
+m = json.load(open(sys.argv[1]))
+if isinstance(m.get("config"), dict) and isinstance(m.get("layers"), list): sys.exit(0)
+amd64 = [e for e in m.get("manifests") or [] if (e.get("platform") or {}).get("os") == "linux"
+         and (e.get("platform") or {}).get("architecture") == "amd64"
+         and e.get("mediaType") in ("application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json")]
+if len(amd64) != 1 or not re.fullmatch(r"sha256:[0-9a-f]{64}", amd64[0].get("digest", "")): sys.exit(1)
+print(amd64[0]["digest"])' "$D/manifest")" || die "$REPO:$kmi-$REL is neither an image manifest nor an index with one linux/amd64 image"
+    if [ -n "$inner" ]; then
+        curl -fsS --connect-timeout 30 --max-time 120 --retry 3 -H "@$D/auth" -H "Accept: $MANIFEST" \
+            -o "$D/manifest" "https://ghcr.io/v2/$REPO/manifests/$inner" || die "no image $REPO@$inner ($kmi-$REL)"
+        [ "sha256:$(sha256sum < "$D/manifest" | cut -d' ' -f1)" = "$inner" ] || die "$REPO@$inner: sha256 differs"
+        python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); sys.exit(not (isinstance(m.get("config"), dict) and isinstance(m.get("layers"), list)))' \
+            "$D/manifest" || die "$REPO@$inner ($kmi-$REL) is not an image manifest"
+    fi
     IMAGES+="$kmi@sha256:$(sha256sum < "$D/manifest" | cut -d' ' -f1)"$'\n'
 done
 printf 'DDK_RELEASE=%s\nDDK_REPO=%s\nDDK_IMAGES="\n%s"\n' "$REL" "$REPO" "$IMAGES"

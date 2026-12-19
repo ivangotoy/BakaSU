@@ -477,9 +477,11 @@ ddkcase() { # ddkcase <name> <ddk_release> <kmi>...: prepare-user of b3 + workfl
         bash "$W/ci-good.sh" prepare-user "$d" ) > "$W/logs/$(basename "$d")" 2>&1
 }
 REL="$(sed -n 's/^DDK_RELEASE=//p' "$CI")"
-ddkcase b7 20261202 fixture-a fixture-b; b7=$?
+# any release but the pinned one
+OTHER_REL=19700101
+ddkcase b7 "$OTHER_REL" fixture-a fixture-b; b7=$?
 check "prepare-user: a DDK release in ddk-lkm.yml other than the pinned one is refused before any fetch" \
-    '[ "$b7" != 0 ] && grep -qF "ddk-lkm.yml: ddk_release default 20261202, pinned $REL" "$W/logs/b7" \
+    '[ "$b7" != 0 ] && grep -qF "ddk-lkm.yml: ddk_release default $OTHER_REL, pinned $REL" "$W/logs/b7" \
      && grep -q "do not match upstream.s DDK workflows: update them" "$W/logs/b7" && ! grep -qE "^(curl|git fetch) " "$W/logs/argv" \
      && [ ! -e "$W/dc-b7" ]'
 ddkcase b8 "$REL" fixture-a fixture-b fixture-c; b8=$?
@@ -504,6 +506,19 @@ mkwf "$W/pins" 20261202 fixture-a fixture-c
     > "$W/logs/pins-missing" 2>&1; pinsm=$?
 check "ddk-pins.sh: a KMI without an image for the release fails, naming it" \
     '[ "$pinsm" != 0 ] && grep -q "no image ylarod/ddk-min:fixture-c-20261202" "$W/logs/pins-missing" && ! grep -q "^DDK_IMAGES" "$W/logs/pins-missing"'
+# fixture-c-20261202 names an image index with one linux/amd64 image (the "good" one)
+INDEX="$(python3 -I -c 'import hashlib,json,os,sys
+b = json.dumps({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json", "manifests": [
+    {"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": sys.argv[2], "size": 1,
+     "platform": {"architecture": "amd64", "os": "linux"}}]}).encode()
+h = hashlib.sha256(b).hexdigest(); open(os.path.join(sys.argv[1], h), "wb").write(b); print(h)' "$W/ghcr" "$GOOD")"
+printf '%s\n' "$INDEX" > "$W/ghcr-tags/fixture-c-20261202"
+: > "$W/logs/argv"
+( cd "$W" && env FAKE_GHCR="$W/ghcr" FAKE_GHCR_TAGS="$W/ghcr-tags" bash "$TREE/.forgejo/ddk-pins.sh" 20261202 "$W/pins" ) \
+    > "$W/logs/pins-index" 2> "$W/logs/pins-index.err"; pinsi=$?
+check "ddk-pins.sh: a tag naming an image index is pinned by its linux/amd64 image manifest, fetched by digest" \
+    '[ "$pinsi" = 0 ] && grep -qx "fixture-c@$GOOD" "$W/logs/pins-index" && ! grep -q "$INDEX" "$W/logs/pins-index" \
+     && grep -q "^curl .*ghcr.io/v2/ylarod/ddk-min/manifests/$GOOD$" "$W/logs/argv"'
 
 git clone -q "$W/b3" "$W/b10"
 : > "$W/logs/argv"

@@ -47,7 +47,7 @@ OUT="$WORK/.ci-out"
 # kernelsu.ko: upstream ddk-lkm.yml (arm64, ddk_release $DDK_RELEASE) for every KMI of build-lkm.yml,
 # in ghcr.io/ylarod/ddk-min:<kmi>-$DDK_RELEASE pinned by manifest digest; prepare-user refuses a tree
 # whose ddk-lkm.yml default or build-lkm.yml KMI list differs from these pins (ddk_check)
-DDK_RELEASE=20260828
+DDK_RELEASE=20261202
 DDK_REPO=ylarod/ddk-min
 DDK_IMAGES="
 android12-5.10@sha256:272ada1e61c525116032246df2a790d1ccec1804b7a9e0b09203c5e650dcb78e
@@ -57,7 +57,8 @@ android14-5.15@sha256:bbf697a8fe995704268eef710921c9d2ea4f146954690d7ea97887f3a4
 android14-6.1@sha256:1dd6ac340b627a90a4031d6d0df6b129d8cc949b139fb56032c898f023d3d5d3
 android15-6.6@sha256:51159bc935c75a282fc65bc87e02f16bd098d1cdf55dc558c4fdd0fcf7a132e2
 android16-6.12@sha256:fd3ec5cc71d7f2716212e9df8d5674a9afe68fb769282fcac87b83f207f949ee
-android17-6.18@sha256:fb8b66200bf402cf65a751060fc1aa29524b9fa8840feef16c7b196a4f3f0e6e
+android17-6.18-kg5@sha256:fb8b66200bf402cf65a751060fc1aa29524b9fa8840feef16c7b196a4f3f0e6e
+android17-6.18-kg6@sha256:30c56ca15c394c795128f27facde2f14025382ec87fe071536b14b4660a15d27
 "
 # image layers are cached here between runs (the runner mounts /ci/gradle)
 DDK_CACHE="${CI_DDK_CACHE:-/ci/gradle/ddk}"
