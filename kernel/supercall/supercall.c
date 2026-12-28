@@ -7,6 +7,9 @@
 #include <linux/pid.h>
 #include <linux/slab.h>
 #include <linux/syscalls.h>
+#ifdef CONFIG_KSU_TRACEPOINT_HOOK
+#include <linux/task_work.h>
+#endif // #ifdef CONFIG_KSU_TRACEPOINT_HOOK
 #include <linux/uaccess.h>
 #include <linux/version.h>
 #ifdef CONFIG_KSU_SUSFS
@@ -141,6 +144,19 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user 
 }
 
 #ifdef CONFIG_KSU_TRACEPOINT_HOOK
+struct ksu_install_fd_tw {
+    struct callback_head cb;
+    void __user *arg;
+};
+
+static void ksu_install_fd_tw_func(struct callback_head *cb)
+{
+    struct ksu_install_fd_tw *tw = container_of(cb, struct ksu_install_fd_tw, cb);
+
+    ksu_handle_sys_reboot(KSU_INSTALL_MAGIC1, KSU_INSTALL_MAGIC2, 0, &tw->arg);
+    kfree(tw);
+}
+
 // Reboot hook for installing fd
 static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
 {
@@ -149,6 +165,23 @@ static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
     int magic2 = (int)PT_REGS_PARM2(real_regs);
     int cmd = (int)PT_REGS_PARM3(real_regs);
     void __user *arg = ksu_task_user_ptr(PT_REGS_SYSCALL_PARM4(real_regs));
+
+    // Installing the fd can sleep, a kprobe handler must not: do it on the way back to user space
+    if (magic1 == KSU_INSTALL_MAGIC1 && magic2 == KSU_INSTALL_MAGIC2) {
+        struct ksu_install_fd_tw *tw = kzalloc(sizeof(*tw), GFP_ATOMIC);
+
+        if (!tw)
+            return 0;
+
+        tw->arg = arg;
+        tw->cb.func = ksu_install_fd_tw_func;
+
+        if (task_work_add(current, &tw->cb, TWA_RESUME)) {
+            kfree(tw);
+            pr_warn("install fd add task_work failed\n");
+        }
+        return 0;
+    }
 
     ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
     PT_REGS_NATIVE_SYSCALL_PARM4(real_regs) = (unsigned long)arg;

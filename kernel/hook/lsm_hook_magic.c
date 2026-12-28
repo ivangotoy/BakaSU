@@ -89,6 +89,7 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
     int ret = 0;
     struct security_hook_list *entry;
     void *target;
+    void *old_original;
     const char *target_name;
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
     static unsigned long scalls_addr = 0;
@@ -125,6 +126,7 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
         goto out_unlock;
     }
 
+    old_original = hook->original;
     target = hook->original;
     if (!target)
         target = ksu_resolve_symbol_for_functable_hook(target_name);
@@ -254,6 +256,8 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
         goto out_unlock;
     }
 
+    // the replacement may call it as soon as the slot is patched
+    hook->original = selected_origin;
     if (ksu_lsm_hook_patch_slot(selected_slot, hook->replacement)) {
         pr_err("lsm_hook: failed to patch %s\n", hook->head_name ?: "unknown");
         ret = -EFAULT;
@@ -273,7 +277,6 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
 
     hook->entry = selected_entry;
     hook->scall = selected_scall;
-    hook->original = selected_origin;
     pr_info("lsm_hook: patched %s hook slot %px from %px to %px\n", hook->head_name ?: "unknown", selected_slot,
             selected_origin, hook->replacement);
 #else
@@ -365,6 +368,8 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
         goto out_unlock;
     }
 
+    // the replacement may call it as soon as the slot is patched
+    hook->original = selected_origin;
     if (selected_origin) {
         pr_info("patch func addr\n");
         ret = ksu_lsm_hook_patch_slot(selected_slot, hook->replacement);
@@ -380,12 +385,12 @@ int ksu_lsm_hook(struct ksu_lsm_hook *hook)
     }
 
     hook->entry = selected_entry;
-    hook->original = selected_origin;
     pr_info("lsm_hook: patched %s hook slot %px from %px to %px\n", hook->head_name ?: "unknown", selected_slot,
             selected_origin, hook->replacement);
 #endif
     goto out_unlock;
 out_untrack:
+    hook->original = old_original;
     ksu_lsm_hook_untrack(hook);
 
 out_unlock:
