@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test stub for curl: a fake Forgejo release API kept in files under $FAKE_FORGE.
 
-Understands the curl calls of .forgejo/manager-ci.sh (-X, -H, -d, -F name=@file, -o, -w,
+Understands the curl calls of .forgejo/manager-ci.sh and .forgejo/ddk-pins.sh (-X, -H, -d, -F name=@file, -o, -w,
 --fail-with-body, -L). Every call is appended to $FAKE_FORGE/argv.log (one JSON list per line).
 State: releases.json, tags.json, assets/<id>. Fault injection (environment):
   FAKE_FAIL="<METHOD> <path suffix>"        fail that request before it is applied

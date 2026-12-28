@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Offline tests for .forgejo/manager-ci.sh, .forgejo/apk-cert.py, helpers of the ksud
-# installer.sh and the kernel/tools make probes: no network, no root, no Android SDK. Runs the
-# real script modes against fixture git repositories, a fake forge (fake-curl.py), stub build
+# Offline tests for .forgejo/manager-ci.sh, .forgejo/ddk-pins.sh, .forgejo/repack.py,
+# .forgejo/apk-cert.py, helpers of the ksud installer.sh and the kernel/tools make probes: no
+# network, no root, no Android SDK. Runs the real script modes against fixture git repositories, a fake forge (fake-curl.py), stub build
 # tools and a made-up kernel source tree, all inside a temp dir created here.
 #
 #   run.sh [tree]   tree whose scripts are tested (default: this repository)
@@ -117,7 +117,7 @@ cat > "$BT/aapt2" <<'EOF'
 [ ! -e "$(dirname "$0")/fake-aapt2-fail" ] || { echo "aapt2: cannot load the APK (fake-aapt2-fail)" >&2; exit 1; }
 echo "package: name='com.example.manager' versionCode='35271' versionName='$(cat "$(dirname "$0")/fake-version-name" 2>/dev/null || echo v4.2.0-rc3-ci5)' platformBuildVersionName='17'"
 EOF
-# release runs aapt2 from the build-writable SDK: it must never get the release token
+# release runs aapt2 on the APK the build made: it must never get the release token
 printf '[ -z "${RELEASE_TOKEN:-}" ] || echo "aapt2 got RELEASE_TOKEN" >> "%s/logs/aapt2-token"\n' "$W" >> "$BT/aapt2"
 printf '#!/bin/sh\n[ "$1 $2 $3 $4" = "-P 16 -f 4" ] && cp "$5" "$6"\n' > "$BT/zipalign"
 # apksigner sign: resolves --ks-pass/--key-pass (pass:/env:), refuses wrong values, copies in->out;
@@ -715,7 +715,7 @@ PREP='git -C "$W/f" push -q "$W/origin.git" "$NB:refs/heads/main" "$B:refs/tags/
 check "release: the body lists the newest 50 commits and how many more" \
     'ok notes-cap && [ "$(rel body | grep -c " bulk ")" = 50 ] && rel body | grep -qx "${NB:0:12} bulk 51" && rel body | grep -qx "and 1 more"'
 for n in "$W"/r/*/; do n="$(basename "$n")"; check "release ($n): token never in argv or log" "notoken $n"; done
-check "release: aapt2 from the build-writable SDK never gets the release token" '[ ! -e "$W/logs/aapt2-token" ]'
+check "release: aapt2 never gets the release token" '[ ! -e "$W/logs/aapt2-token" ]'
 check "release: aapt2 runs as the build user" \
     'grep -q "^setpriv --reuid=1000 --regid=1000 --clear-groups env -i .*/aapt2 dump badging /dev/stdin" "$W/r/ok/argv"'
 
