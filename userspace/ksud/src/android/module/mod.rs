@@ -25,6 +25,7 @@ use crate::{
     },
     assets, banner, defs,
     defs::{MODULE_DIR, MODULE_UPDATE_DIR, UPDATE_FILE_NAME},
+    module_zip,
     staged_update::{self, KilledInstall, SetAside},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -893,8 +894,7 @@ fn install_module_to_system(zip: &str) -> Result<String> {
 
     // Extract zip to target directory
     println!("- Extracting module files");
-    archive
-        .extract(&updated_dir)
+    module_zip::extract(&mut archive, &updated_dir)
         .inspect_err(|_| discard_staged_install(&updated_dir, module_id, &live, &earlier))?;
     // Only installer.sh may request a hot install, not a file shipped in the zip
     std::fs::remove_file(updated_dir.join(defs::HOT_INSTALL_MARKER)).ok();

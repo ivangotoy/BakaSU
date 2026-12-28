@@ -17,6 +17,8 @@ mod file_lock;
 mod lkm_image;
 mod lkm_image_btf;
 #[cfg(any(target_os = "android", test))]
+mod module_zip;
+#[cfg(any(target_os = "android", test))]
 mod staged_update;
 
 fn main() -> anyhow::Result<()> {
