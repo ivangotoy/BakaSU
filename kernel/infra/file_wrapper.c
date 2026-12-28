@@ -76,53 +76,85 @@ static loff_t ksu_wrapper_llseek(struct file *fp, loff_t off, int flags)
     return orig->f_op->llseek(data->orig, off, flags);
 }
 
+// A tty follows O_NONBLOCK of the file it is given, but fcntl only changes the wrapper's. orig is shared with the
+// caller of su, so do not touch its flags: if they differ, hand over a copy which is only valid during the call.
+static struct file *ksu_wrapper_follow_nonblock(struct file *fp, struct file *copy)
+{
+    struct ksu_file_wrapper *data = fp->private_data;
+    struct file *orig = data->orig;
+    if (!((fp->f_flags ^ orig->f_flags) & O_NONBLOCK)) {
+        return orig;
+    }
+    // Since 6.18 struct file has a const member and can't be assigned.
+    memcpy(copy, orig, sizeof(*copy));
+    copy->f_flags = (orig->f_flags & ~O_NONBLOCK) | (fp->f_flags & O_NONBLOCK);
+    return copy;
+}
+
 static ssize_t ksu_wrapper_read(struct file *fp, char __user *ptr, size_t sz, loff_t *off)
 {
     struct ksu_file_wrapper *data = fp->private_data;
     struct file *orig = data->orig;
-    return orig->f_op->read(orig, ptr, sz, off);
+    struct file copy;
+    return orig->f_op->read(ksu_wrapper_follow_nonblock(fp, &copy), ptr, sz, off);
 }
 
 static ssize_t ksu_wrapper_write(struct file *fp, const char __user *ptr, size_t sz, loff_t *off)
 {
     struct ksu_file_wrapper *data = fp->private_data;
     struct file *orig = data->orig;
-    return orig->f_op->write(orig, ptr, sz, off);
+    struct file copy;
+    return orig->f_op->write(ksu_wrapper_follow_nonblock(fp, &copy), ptr, sz, off);
 }
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 16, 0)
 static ssize_t ksu_wrapper_read_iter(struct kiocb *iocb, struct iov_iter *iovi)
 {
-    struct ksu_file_wrapper *data = iocb->ki_filp->private_data;
+    struct file *fp = iocb->ki_filp;
+    struct ksu_file_wrapper *data = fp->private_data;
     struct file *orig = data->orig;
-    iocb->ki_filp = orig;
-    return orig->f_op->read_iter(iocb, iovi);
+    struct file copy;
+    iocb->ki_filp = ksu_wrapper_follow_nonblock(fp, &copy);
+    ssize_t ret = orig->f_op->read_iter(iocb, iovi);
+    // AIO and io_uring drop their reference to the file through ki_filp.
+    iocb->ki_filp = fp;
+    return ret;
 }
 
 static ssize_t ksu_wrapper_write_iter(struct kiocb *iocb, struct iov_iter *iovi)
 {
-    struct ksu_file_wrapper *data = iocb->ki_filp->private_data;
+    struct file *fp = iocb->ki_filp;
+    struct ksu_file_wrapper *data = fp->private_data;
     struct file *orig = data->orig;
-    iocb->ki_filp = orig;
-    return orig->f_op->write_iter(iocb, iovi);
+    struct file copy;
+    iocb->ki_filp = ksu_wrapper_follow_nonblock(fp, &copy);
+    ssize_t ret = orig->f_op->write_iter(iocb, iovi);
+    iocb->ki_filp = fp;
+    return ret;
 }
 #endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
 static int ksu_wrapper_iopoll(struct kiocb *kiocb, struct io_comp_batch *icb, unsigned int v)
 {
-    struct ksu_file_wrapper *data = kiocb->ki_filp->private_data;
+    struct file *fp = kiocb->ki_filp;
+    struct ksu_file_wrapper *data = fp->private_data;
     struct file *orig = data->orig;
     kiocb->ki_filp = orig;
-    return orig->f_op->iopoll(kiocb, icb, v);
+    int ret = orig->f_op->iopoll(kiocb, icb, v);
+    kiocb->ki_filp = fp;
+    return ret;
 }
 #elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)
 static int ksu_wrapper_iopoll(struct kiocb *kiocb, bool spin)
 {
-    struct ksu_file_wrapper *data = kiocb->ki_filp->private_data;
+    struct file *fp = kiocb->ki_filp;
+    struct ksu_file_wrapper *data = fp->private_data;
     struct file *orig = data->orig;
     kiocb->ki_filp = orig;
-    return orig->f_op->iopoll(kiocb, spin);
+    int ret = orig->f_op->iopoll(kiocb, spin);
+    kiocb->ki_filp = fp;
+    return ret;
 }
 #endif
 
