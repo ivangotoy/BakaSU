@@ -8,7 +8,7 @@ are kept as they are and do not run here.
 ## What a release contains
 
 - One APK per release, **arm64-v8a only**: `BakaSU-<tag>-arm64-v8a.apk`, tag
-  `<upstream versionName>-ci<run number>`. Upstream also ships armeabi-v7a, x86_64 and
+  `<upstream versionName>-ci<run number>`. Upstream also ships armeabi-v7a, x86_64, riscv64 and
   universal APKs, a Wear OS manager and x86_64 kernel modules; this fork does not build those.
 - `ksud` (aarch64) inside the APK embeds `ksuinit` and a `kernelsu.ko` for every KMI of
   upstream's `.github/workflows/build-lkm.yml`; each release body names them in its line
@@ -28,7 +28,9 @@ the kernel checks it (`kernel/manager/apk_sign.c`):
 - size 725 (0x2d5)
 - sha256 `572983b8a1be2134c6768f6505109ebe45f0796d78004a700c6d321c41e0efc8`
 
-The embedded `kernelsu.ko` modules accept only a manager with this certificate. A kernel
+The embedded `kernelsu.ko` modules accept a manager with this certificate, with upstream's, with
+tiann/KernelSU's or KOWX712/KernelSU's (they are built with `CONFIG_KSU_MULTI_MANAGER_SUPPORT`, as
+upstream's are), and the one registered as dynamic manager. A kernel
 built from `kernel/` always accepts it as a built-in manager signature
 (`EXPECTED_SIZE_IVANGOTOY` / `EXPECTED_HASH_IVANGOTOY` in `kernel/manager/manager_sign.h`), also
 with `CONFIG_KSU_MULTI_MANAGER_SUPPORT` off: the kernel recognises the manager at boot without
@@ -91,11 +93,12 @@ the repository:
   undone at the next boot, or at the next install of that module: its partial
   `modules_update/<id>` is dropped, never applied, and an earlier staged update of the module
   comes back.
-- The manager's own update check is off: fork releases are signed with another key than
+- The manager's own update check is off, and the two switches for it in the settings (manager
+  updates, beta updates) do not turn it on: fork releases are signed with another key than
   upstream's.
 - The manager counts an APK signed with the fork key above as official, so a fork release
-  does not show the "not the official manager" warning on the home page (upstream's key and
-  the kernel's registered dynamic manager count as before).
+  does not show the "not the official manager" warning on the home page. Upstream's key counts
+  as before; the kernel's registered dynamic manager counts too, which it does not upstream.
 
 ## Tests of the pipeline
 

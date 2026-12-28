@@ -5,6 +5,8 @@
 
 [English](../README.md) | **简体中文** 
 
+> 本分支的发行版、签名证书与发行版校验方法：[FORK.md](../FORK.md)（英文）。
+
 一个 [`tiann/KernelSU`](https://github.com/tiann/KernelSU) 的下游分支, 添加了一些个人修改。
 
 [![最新发行](https://img.shields.io/github/v/release/Baka-SU/BakaSU?label=Release&logo=github)](https://github.com/Baka-SU/BakaSU/releases/latest)
