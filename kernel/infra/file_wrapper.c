@@ -664,6 +664,24 @@ err:
 }
 #endif
 
+// Descriptors which are one open file have to stay one behind the wrapper: the shell clears O_NONBLOCK left behind by a
+// program on stdin only. su puts each wrapper in place before it asks for the next one, so it is found there.
+static struct file *ksu_get_stdio_wrapper(struct file *orig)
+{
+    int fd;
+    for (fd = 0; fd <= 2; fd++) {
+        struct file *fp = fget(fd);
+        if (!fp) {
+            continue;
+        }
+        if (fp->f_op->release == ksu_wrapper_release && ((struct ksu_file_wrapper *)fp->private_data)->orig == orig) {
+            return fp;
+        }
+        fput(fp);
+    }
+    return NULL;
+}
+
 int ksu_install_file_wrapper(int fd)
 {
     int out_fd, ret;
@@ -676,6 +694,13 @@ int ksu_install_file_wrapper(int fd)
 
     out_fd = get_unused_fd_flags(O_CLOEXEC);
     if (out_fd < 0) {
+        ret = out_fd;
+        goto done;
+    }
+
+    wrapper_file = ksu_get_stdio_wrapper(orig_file);
+    if (wrapper_file) {
+        fd_install(out_fd, wrapper_file);
         ret = out_fd;
         goto done;
     }
