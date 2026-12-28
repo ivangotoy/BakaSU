@@ -1,11 +1,8 @@
 use std::os::unix::prelude::PermissionsExt;
 use std::{
     ffi::{CStr, CString, c_char, c_void},
-    fs::{File, OpenOptions, Permissions, create_dir_all, remove_file, set_permissions, write},
-    io::{
-        ErrorKind::{AlreadyExists, NotFound},
-        Read, Seek, Write,
-    },
+    fs::{File, OpenOptions, Permissions, create_dir_all, set_permissions},
+    io::{ErrorKind::AlreadyExists, Read, Seek, Write},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -114,15 +111,13 @@ pub fn ensure_binary<T: AsRef<Path>>(
         ensure_dir_exists(parent)?;
     }
 
-    if let Err(e) = remove_file(path.as_ref())
-        && e.kind() != NotFound
-    {
-        return Err(Error::from(e))
-            .with_context(|| format!("failed to unlink {}", path.as_ref().display()));
-    }
-
-    write(&path, contents)?;
-    set_permissions(&path, Permissions::from_mode(0o755))?;
+    // renamed over the old file only when complete and on disk: an interrupted write keeps that one
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    temp.write_all(contents)?;
+    set_permissions(temp.path(), Permissions::from_mode(0o755))?;
+    temp.as_file().sync_all()?;
+    temp.persist(&path)
+        .with_context(|| format!("failed to replace {}", path.as_ref().display()))?;
     Ok(())
 }
 
@@ -246,14 +241,18 @@ fn link_ksud_to_bin() -> Result<()> {
 
 pub fn install(libadbroot: Option<PathBuf>, data_path: Option<PathBuf>) -> Result<()> {
     ensure_dir_exists(defs::ADB_DIR)?;
-    let _ = std::fs::remove_file(defs::DAEMON_PATH);
+    // like ensure_binary: a failed or interrupted install keeps the ksud that is there
+    let temp = tempfile::NamedTempFile::new_in(defs::ADB_DIR)?;
     std::fs::copy(
         // We should use /proc/self/exe, DO NOT resolve the real path
         // So that if someone execute /data/adb/ksud install, ksud won't be removed unexpectedly
         "/proc/self/exe",
-        defs::DAEMON_PATH,
+        temp.path(),
     )?;
-    restorecon::lsetfilecon(defs::DAEMON_PATH, restorecon::KSU_CON)?;
+    restorecon::lsetfilecon(temp.path(), restorecon::KSU_CON)?;
+    temp.as_file().sync_all()?;
+    temp.persist(defs::DAEMON_PATH)
+        .with_context(|| format!("Failed to replace {}", defs::DAEMON_PATH))?;
     // install binary assets
     assets::ensure_binaries(false).with_context(|| "Failed to extract assets")?;
 
@@ -415,5 +414,130 @@ pub fn detach_process_group(use_init_pgrp: bool) {
     }
     if let Err(e2) = setpgid(None, None) {
         log::error!("failed to set process group: {e2:?}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Permissions, PermissionsExt, ensure_binary, set_permissions};
+    use std::{fs, io::Read, path::Path};
+
+    const EARLIER: &[u8] = b"earlier version";
+
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    }
+
+    /// Runs `write` in a child process that cannot write a file beyond `limit` bytes, like on a
+    /// full disk. Returns whether `write` succeeded.
+    fn with_file_size_limit(limit: libc::rlim_t, write: impl FnOnce() -> bool) -> bool {
+        unsafe {
+            let pid = libc::fork();
+            assert!(pid >= 0);
+            if pid == 0 {
+                let limit = libc::rlimit {
+                    rlim_cur: limit,
+                    rlim_max: limit,
+                };
+                // without the signal the write fails with EFBIG
+                libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+                if libc::setrlimit(libc::RLIMIT_FSIZE, &raw const limit) != 0 {
+                    libc::_exit(2);
+                }
+                libc::_exit(i32::from(!write()));
+            }
+            let mut status = 0;
+            assert_eq!(libc::waitpid(pid, &raw mut status, 0), pid);
+            assert!(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) < 2);
+            libc::WEXITSTATUS(status) == 0
+        }
+    }
+
+    // every module script needs busybox: a rewrite that runs out of space must not cost it
+    #[test]
+    fn failed_rewrite_leaves_the_earlier_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("busybox");
+        fs::write(&path, EARLIER).unwrap();
+        set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
+
+        let contents = vec![7u8; 64 * 1024];
+        assert!(!with_file_size_limit(32 * 1024, || {
+            ensure_binary(&path, &contents, false).is_ok()
+        }));
+        assert!(
+            fs::read(&path).is_ok_and(|left| left == EARLIER),
+            "the earlier binary is gone"
+        );
+        assert_eq!(mode(&path), 0o755);
+    }
+
+    #[test]
+    fn rewrite_that_just_fits_succeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("busybox");
+        fs::write(&path, EARLIER).unwrap();
+
+        let contents = vec![7u8; 32 * 1024];
+        assert!(with_file_size_limit(32 * 1024, || {
+            ensure_binary(&path, &contents, false).is_ok()
+        }));
+        assert_eq!(fs::read(&path).unwrap(), contents);
+        assert_eq!(mode(&path), 0o755);
+    }
+
+    // what a cut-off write or another version left: only the whole content with mode 755 will do
+    #[test]
+    fn rewrite_replaces_whatever_was_there() {
+        let contents = b"bundled version";
+        for (earlier, earlier_mode) in [
+            (&contents[..], 0o755),
+            (&contents[..], 0o644),
+            (&contents[..contents.len() - 1], 0o755),
+            (b"bundled versioN", 0o755),
+            (b"bundled version and more", 0o755),
+            (b"", 0o644),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("busybox");
+            fs::write(&path, earlier).unwrap();
+            set_permissions(&path, Permissions::from_mode(earlier_mode)).unwrap();
+
+            ensure_binary(&path, contents, false).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), contents);
+            assert_eq!(mode(&path), 0o755);
+            // bin/ is in the PATH of the scripts: no second copy may stay in it
+            let files = fs::read_dir(dir.path()).unwrap();
+            let with_content = files.filter(|file| {
+                let file = file.as_ref().unwrap();
+                file.metadata().unwrap().len() > 0
+            });
+            assert_eq!(with_content.count(), 1);
+        }
+    }
+
+    // a script may still run from the earlier file
+    #[test]
+    fn rewrite_leaves_an_open_earlier_binary_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("busybox");
+        fs::write(&path, EARLIER).unwrap();
+        let mut running = fs::File::open(&path).unwrap();
+
+        ensure_binary(&path, b"bundled version", false).unwrap();
+
+        let mut content = Vec::new();
+        running.read_to_end(&mut content).unwrap();
+        assert_eq!(content, EARLIER);
+    }
+
+    #[test]
+    fn missing_binary_is_unpacked_with_its_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ksu/bin/busybox");
+
+        ensure_binary(&path, b"bundled version", true).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"bundled version");
+        assert_eq!(mode(&path), 0o755);
     }
 }
