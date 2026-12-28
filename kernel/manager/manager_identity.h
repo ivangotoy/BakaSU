@@ -30,7 +30,7 @@ static inline bool ksu_is_manager_uid(u32 uid)
     return uid == 0;
 }
 
-static inline bool ksu_register_manager(u32 uid, u8 signature_index)
+static inline bool ksu_register_manager(u32 uid, u8 signature_index, int scan)
 {
     return true;
 }
@@ -70,10 +70,10 @@ static inline void ksu_mark_manager(u32 uid)
 extern bool is_manager(void);
 bool ksu_is_manager_appid(u16 appid);
 extern bool ksu_is_manager_uid(u32 uid);
-extern void ksu_register_manager(u32 uid, u8 signature_index);
+extern void ksu_register_manager(u32 uid, u8 signature_index, int scan);
 extern void ksu_unregister_manager(u32 uid);
 extern void ksu_unregister_manager_by_signature_index(u8 signature_index);
-extern void ksu_unregister_all_manager(void);
+extern void ksu_unregister_missing_manager(int scan);
 extern void ksu_revalidate_last_manager(void);
 extern int ksu_get_manager_signature_index_by_appid(u16 appid);
 extern bool ksu_has_manager(void);
