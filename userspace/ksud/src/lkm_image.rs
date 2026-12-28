@@ -11,7 +11,7 @@ use std::fs;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 
-use android_bootimg::parser::BootImage;
+use android_bootimg::parser::{BootImage, BootImageVersion};
 use android_bootimg::patcher::BootImagePatchOption;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 
@@ -2669,7 +2669,13 @@ pub fn patch_boot(args: &BootPatchV2Args) -> Result<()> {
     patcher
         .patch(&mut repacked)
         .context("cannot repack boot image")?;
-    let repacked = repacked.into_inner();
+    let mut repacked = repacked.into_inner();
+    if matches!(
+        boot_image.get_header().get_version(),
+        BootImageVersion::Android(2)
+    ) {
+        boot_patch::update_v2_header(&mut repacked, None)?;
+    }
 
     let output_parent = args
         .output
@@ -2865,7 +2871,18 @@ mod tests {
             entries.push((base + btf_end as u64, b'R', "__stop_BTF".to_owned()));
         }
         entries.push((base + image_size as u64, b'B', "_end".to_owned()));
+        let image = build_kallsyms_image(layout, base, image_size, &entries, first_token);
+        (image, base)
+    }
 
+    fn build_kallsyms_image(
+        layout: &str,
+        base: u64,
+        image_size: usize,
+        entries: &[(u64, u8, String)],
+        first_token: Option<&[u8]>,
+    ) -> Vec<u8> {
+        let count = entries.len();
         let mut token_table = Vec::new();
         let mut token_offsets = Vec::with_capacity(256);
         for value in 0u8..=u8::MAX {
@@ -2905,7 +2922,7 @@ mod tests {
             marker_bytes.extend_from_slice(&marker.to_le_bytes());
         }
         let mut offsets = Vec::new();
-        for (address, _, _) in &entries {
+        for (address, _, _) in entries {
             offsets.extend_from_slice(&u32::try_from(address - base).unwrap().to_le_bytes());
         }
         let sequences = (0..count * 3)
@@ -2948,7 +2965,7 @@ mod tests {
             }
             _ => panic!("unknown fixture layout"),
         }
-        (image, base)
+        image
     }
 
     fn build_kallsyms_fixture(layout: &str) -> (Vec<u8>, u64) {
@@ -3336,5 +3353,194 @@ mod tests {
         assert_eq!(abi.load_info_storage_size, 272);
         assert_eq!(abi.load_info_hdr_offset, 24);
         assert_eq!(abi.load_info_len_offset, 32);
+    }
+
+    // An Image with the symbols, calls and text padding that the injection looks for.
+    fn build_injectable_kernel() -> Vec<u8> {
+        let base = 0xffff_ffc0_0800_0000;
+        let image_size = 0x20_0000usize;
+        let functions = [
+            ("kernel_init", 0x11_1000usize),
+            ("async_synchronize_full", 0x11_1100),
+            ("load_module", 0x11_2000),
+            ("strndup_user", 0x11_3000),
+            ("arm64_memblock_init", 0x11_4000),
+            ("memblock_reserve", 0x11_5000),
+            ("vmalloc", 0x11_5100),
+            ("memcpy", 0x11_5200),
+            ("kstrdup", 0x11_5300),
+        ];
+        let banner = 0x13_0000usize;
+        let mut entries = vec![(base, b'T', "_text".to_owned())];
+        entries.extend((0..2048u64).map(|index| {
+            let name = format!("fixture_symbol_{index:04}");
+            (base + 0x2000 + index * 0x20, b't', name)
+        }));
+        entries.push((base + 0x11_0000, b'T', "_stext".to_owned()));
+        for (name, offset) in functions {
+            entries.push((base + offset as u64, b'T', name.to_owned()));
+        }
+        for (name, offset) in [
+            ("_etext", 0x12_0000),
+            ("linux_banner", banner),
+            ("memstart_addr", 0x13_1000),
+            ("kimage_voffset", 0x13_1008),
+            ("_end", image_size),
+        ] {
+            entries.push((base + offset as u64, b'D', name.to_owned()));
+        }
+
+        let mut image = build_kallsyms_image("pre-6.4", base, image_size, &entries, None);
+        let release = b"Linux version 6.1.157-android14-11-gki-test (test)\0";
+        image[banner..banner + release.len()].copy_from_slice(release);
+        for (_, offset) in functions {
+            write_u32(&mut image, offset, 0xd65f_03c0).unwrap(); // RET
+        }
+        for (source, target) in [
+            (0x11_1010, 0x11_1100), // kernel_init -> async_synchronize_full
+            (0x11_2010, 0x11_3000), // load_module -> strndup_user
+            (0x11_4028, 0x11_5000), // arm64_memblock_init -> memblock_reserve
+        ] {
+            write_u32(
+                &mut image,
+                source,
+                encode_bl(source as u64, target).unwrap(),
+            )
+            .unwrap();
+        }
+        write_u32(&mut image, 0x11_4010, 0xb259_6129).unwrap(); // ORR with PAGE_OFFSET
+        write_u32(&mut image, 0x11_4020, 0xcb03_0041).unwrap(); // SUB x1, x2, x3
+        write_u32(&mut image, 0x11_4024, 0xcb04_0060).unwrap(); // SUB x0, x3, x4
+        image
+    }
+
+    // A relocatable ELF file whose only symbol is an undefined memcpy.
+    fn build_test_module() -> Vec<u8> {
+        let strings = b"\0memcpy\0";
+        let (sections, symbols) = (64, 64 + 3 * ELF64_SECTION_SIZE);
+        let names = symbols + 2 * ELF64_SYMBOL_SIZE;
+        let mut module = vec![0u8; names];
+        module[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        module[16..18].copy_from_slice(&ET_REL.to_le_bytes());
+        module[18..20].copy_from_slice(&EM_AARCH64.to_le_bytes());
+        module[40] = 64; // section table offset
+        module[58] = 64; // section entry size
+        module[60] = 3; // section count
+        for (index, kind, offset, size, entry_size) in [
+            (1, SHT_SYMTAB, symbols, names - symbols, ELF64_SYMBOL_SIZE),
+            (2, SHT_STRTAB, names, strings.len(), 0),
+        ] {
+            let header = sections + index * ELF64_SECTION_SIZE;
+            write_u32(&mut module, header + 4, kind).unwrap();
+            write_u64(&mut module, header + 24, offset as u64).unwrap();
+            write_u64(&mut module, header + 32, size as u64).unwrap();
+            write_u32(&mut module, header + 40, 2).unwrap(); // string table
+            write_u64(&mut module, header + 56, entry_size as u64).unwrap();
+        }
+        write_u32(&mut module, symbols + ELF64_SYMBOL_SIZE, 1).unwrap(); // name
+        module.extend_from_slice(strings);
+        module
+    }
+
+    fn patch_boot_image(boot: &[u8]) -> Vec<u8> {
+        let dir = tempfile::tempdir().unwrap();
+        let args = BootPatchV2Args {
+            boot: dir.path().join("boot.img"),
+            module: Some(dir.path().join("kernelsu.ko")),
+            output: dir.path().join("patched.img"),
+            force: false,
+            config: boot_patch::KsuConfigArgs::default(),
+        };
+        fs::write(&args.boot, boot).unwrap();
+        fs::write(args.module.as_ref().unwrap(), build_test_module()).unwrap();
+        patch_boot(&args).unwrap();
+        fs::read(&args.output).unwrap()
+    }
+
+    // `sizes` names the header field with the size of each block, in the order of the blocks.
+    fn append_blocks(image: &mut Vec<u8>, page: usize, sizes: &[(usize, &[u8])]) {
+        for (field, block) in sizes {
+            write_u32(image, *field, u32::try_from(block.len()).unwrap()).unwrap();
+            image.extend_from_slice(block);
+            image.resize(image.len().next_multiple_of(page), 0);
+        }
+    }
+
+    #[test]
+    fn boot_patch_v2_updates_the_v2_header_for_the_grown_kernel() {
+        use sha1::{Digest, Sha1};
+
+        const PAGE: usize = 2048;
+        let kernel = build_injectable_kernel();
+        for recovery_dtbo in [b"recovery dtbo".as_slice(), b""] {
+            let mut boot = vec![0u8; PAGE];
+            boot[..8].copy_from_slice(b"ANDROID!");
+            write_u32(&mut boot, 36, PAGE as u32).unwrap();
+            write_u32(&mut boot, 40, 2).unwrap();
+            write_u32(&mut boot, 1644, 1660).unwrap();
+            if !recovery_dtbo.is_empty() {
+                let offset = 3 * PAGE + kernel.len();
+                write_u64(&mut boot, 1636, offset as u64).unwrap();
+            }
+            append_blocks(
+                &mut boot,
+                PAGE,
+                &[
+                    (8, &kernel),
+                    (16, b"ramdisk"),
+                    (24, b"second"),
+                    (1632, recovery_dtbo),
+                    (1648, b"dtb"),
+                ],
+            );
+
+            let output = patch_boot_image(&boot);
+            let kernel_size = read_u32(&output, 8).unwrap();
+            assert!(kernel_size as usize > kernel.len());
+            let ramdisk = PAGE + (kernel_size as usize).next_multiple_of(PAGE);
+            let dtbo = ramdisk + 2 * PAGE;
+            assert!(output[dtbo..].starts_with(recovery_dtbo));
+            let expected = if recovery_dtbo.is_empty() { 0 } else { dtbo };
+            assert_eq!(read_u64(&output, 1636).unwrap(), expected as u64);
+
+            let mut hash = Sha1::new();
+            for block in [
+                &output[PAGE..PAGE + kernel_size as usize],
+                b"ramdisk",
+                b"second",
+                recovery_dtbo,
+                b"dtb",
+            ] {
+                hash.update(block);
+                hash.update((block.len() as u32).to_le_bytes());
+            }
+            assert_eq!(output[576..596], hash.finalize()[..]);
+            assert_eq!(output[596..608], [0; 12]);
+        }
+    }
+
+    #[test]
+    fn boot_patch_v2_changes_only_the_kernel_size_in_a_v4_header() {
+        const PAGE: usize = 4096;
+        let mut boot = vec![0u8; PAGE];
+        boot[..8].copy_from_slice(b"ANDROID!");
+        write_u32(&mut boot, 20, 1584).unwrap();
+        write_u32(&mut boot, 40, 4).unwrap();
+        // The command line covers the bytes that hold the id in a v2 header.
+        boot[44..1579].fill(b'c');
+        append_blocks(
+            &mut boot,
+            PAGE,
+            &[
+                (8, &build_injectable_kernel()),
+                (12, b"ramdisk"),
+                (1580, b"signature"),
+            ],
+        );
+
+        let output = patch_boot_image(&boot);
+        assert!(read_u32(&output, 8).unwrap() > read_u32(&boot, 8).unwrap());
+        assert_eq!(output[..8], boot[..8]);
+        assert_eq!(output[12..PAGE], boot[12..PAGE]);
     }
 }

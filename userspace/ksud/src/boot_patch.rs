@@ -591,7 +591,7 @@ fn parse_boot_image(data: &[u8]) -> Result<BootImage<'_>> {
 
 // android-bootimg copies the v2 blocks and updates their sizes, but leaves
 // recovery_dtbo_offset and id unchanged. Match AOSP mkbootimg on the new bytes.
-fn update_v2_header(data: &mut [u8], cmdline: Option<&str>) -> Result<()> {
+pub fn update_v2_header(data: &mut [u8], cmdline: Option<&str>) -> Result<()> {
     use sha1::{Digest, Sha1};
 
     let header = BootHeader::parse(data)?;
