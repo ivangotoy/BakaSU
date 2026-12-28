@@ -474,6 +474,11 @@ fn parse_kmi_from_boot(image: &PathBuf) -> Result<String> {
     let image = map_file(image)?;
     let bootimage = parse_boot_image(&image)?;
     if let Some(kernel) = bootimage.get_blocks().get_kernel() {
+        // android-bootimg panics when it is asked to unpack LZO
+        ensure!(
+            !kernel.get_data().starts_with(b"\x89LZO"),
+            "LZO kernel is not supported"
+        );
         let mut output = Vec::<u8>::new();
         kernel.dump(&mut output, false)?;
         parse_kmi(&output)
@@ -820,6 +825,24 @@ pub fn patch(args: BootPatchArgs) -> Result<()> {
             || -> Result<_> {
                 if kmod.is_some() || (no_install && image.is_some()) {
                     return Ok(String::new());
+                }
+                // the module has to fit the kernel of the new image, not the running one
+                if let Some(image_path) = &image
+                    && !ramdisk
+                {
+                    let source = kernel.as_ref().unwrap_or(image_path);
+                    println!(
+                        "- Trying to auto detect KMI version for {}",
+                        source.display()
+                    );
+                    let detected = if is_replace_kernel {
+                        parse_kmi_from_kernel(source)
+                    } else {
+                        parse_kmi_from_boot(source)
+                    };
+                    if detected.is_ok() {
+                        return detected;
+                    }
                 }
                 #[cfg(target_os = "android")]
                 if ota {
@@ -1600,6 +1623,54 @@ mod tests {
         }
         assert_eq!(&header.get_id()[..20], &hash.finalize()[..]);
         assert_eq!(&header.get_id()[20..], &[0; 12]);
+    }
+
+    /// Runs `patch` with the given options. No module exists for the architecture "none", so it
+    /// stops with an error that names the module it wanted.
+    #[cfg(not(target_os = "android"))]
+    fn module_wanted(args: &[&str]) -> String {
+        #[derive(clap::Parser)]
+        struct Cli {
+            #[command(flatten)]
+            args: super::BootPatchArgs,
+        }
+        let args = ["ksud", "--arch", "none"].iter().chain(args);
+        let cli = <Cli as clap::Parser>::try_parse_from(args).unwrap();
+        super::patch(cli.args).unwrap_err().to_string()
+    }
+
+    #[test]
+    #[cfg(not(target_os = "android"))]
+    fn patch_takes_the_kmi_of_the_packed_kernel_unless_one_is_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let kernel = dir.path().join("kernel");
+        let banner = b"\0androidboot\0\x006.6.50-android15-8-gabcdef012345 SMP preempt aarch64\0";
+        std::fs::write(&kernel, [&[0; PAGE][..], banner].concat()).unwrap();
+        let path = dir.path().join("boot.img");
+        let image = path.to_str().unwrap();
+
+        // not packed, gzip, LZ4 legacy: the new kernel is packed like the one it replaces
+        for magic in [&b"MZ"[..], b"\x1f\x8b", b"\x02\x21\x4c\x18"] {
+            let mut data = android_header(2);
+            data[8..12].copy_from_slice(&(magic.len() as u32).to_le_bytes());
+            data.extend_from_slice(magic);
+            data.resize(2 * PAGE, 0);
+            let boot = parse_boot_image(&data).unwrap();
+            let kernel = super::map_file(&kernel).unwrap();
+            let packed =
+                repack_with_ramdisk(&boot, &Cpio::new(), None, Some(kernel), None).unwrap();
+            assert!(packed[PAGE..].starts_with(magic) || magic == b"MZ");
+            std::fs::write(&path, packed).unwrap();
+
+            assert_eq!(
+                module_wanted(&["-b", image]),
+                "Failed to load none/android15-6.6_kernelsu.ko"
+            );
+            assert_eq!(
+                module_wanted(&["-b", image, "--kmi", "android14-6.1"]),
+                "Failed to load none/android14-6.1_kernelsu.ko"
+            );
+        }
     }
 
     #[test]
