@@ -741,7 +741,7 @@
     <string name="animation_speed_one_and_quarter">1,25 x</string>
     <string name="animation_speed_one_and_half">1,5 x</string>
     <string name="animation_speed_double">2 x</string>
-    <string name="animation_speed_custom">%1$,2f ×</string>
+    <string name="animation_speed_custom">%1$.2f ×</string>
     <string name="dpi_preview">%1$s : %2$d</string>
     <string name="dynamic_manager_source_debug">Debug</string>
     <string name="dynamic_manager_source_toolkit">Boîte à outils de KernelSU</string>
