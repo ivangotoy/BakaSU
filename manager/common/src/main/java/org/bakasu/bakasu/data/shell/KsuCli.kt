@@ -796,7 +796,7 @@ class KsuCliRepository(context: Context) {
 }
 
 // Baka-SU's release key and this fork's release key (docs/FORK.md, MANAGER_CERT_* of .forgejo/manager-ci.sh):
-// the kernelsu.ko of a fork release and a kernel built with KSU_EXPECTED_SIZE/HASH accept the fork key
+// every kernel and kernelsu.ko built from this tree accepts both (kernel/manager/manager_sign.h)
 private val OFFICIAL_SIGNATURES = setOf(
     0x377 to "d3469712b6214462764a1d8d3e5cbe1d6819a0b629791b9f4101867821f1df64",
     725 to "572983b8a1be2134c6768f6505109ebe45f0796d78004a700c6d321c41e0efc8",

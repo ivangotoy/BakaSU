@@ -10,7 +10,7 @@ class OfficialSignatureTest {
     private val bakaSuRelease = "size: 0x377, hash: d3469712b6214462764a1d8d3e5cbe1d6819a0b629791b9f4101867821f1df64"
     private val other = "size: 0x2df, hash: ${"ab".repeat(32)}"
 
-    // the fork's release key is accepted by its kernelsu.ko through KSU_EXPECTED_*, not as dynamic manager
+    // the fork's release key is built into its kernels and kernelsu.ko (EXPECTED_*_IVANGOTOY), not a dynamic manager
     @Test
     fun forkReleaseKeyIsOfficialWithoutDynamicManager() {
         assertTrue(officialSignature(forkRelease) { null })
