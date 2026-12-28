@@ -1890,12 +1890,6 @@ mod tests {
         assert!(ramdisk_has(&restored, "init"));
     }
 
-    #[derive(clap::Parser)]
-    struct PatchCommand {
-        #[command(flatten)]
-        args: super::BootPatchArgs,
-    }
-
     /// boot-patch with these options in `dir`; the image it writes
     fn boot_patch(dir: &std::path::Path, options: &[&str]) -> anyhow::Result<Vec<u8>> {
         use clap::Parser;
