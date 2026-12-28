@@ -2,8 +2,8 @@
 """Repack the release APK with ksud through upstream repack_apk.py (APK selection by file name,
 ksud injection, strip, required-library check) and zipalign it, as upstream repack_apk_multi.py
 does before it signs (upstream's workflow passes --no-strip there: a strip drops the LKM archive of
-a repack-lkm ksud; the ksud built here embeds the modules at compile time). No signing here: .forgejo/manager-ci.sh signs as root after the build user's
-processes are gone.
+a repack-lkm ksud; the ksud built here embeds the modules at compile time). No signing here:
+.forgejo/manager-ci.sh signs as root after the build user's processes are gone.
 
 repack.py <workspace> <abi> <out apk>"""
 import sys
