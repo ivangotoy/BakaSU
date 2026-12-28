@@ -721,7 +721,7 @@
     <string name="proxy_enter_credentials">Saisir un nom d’utilisateur et un mot de passe</string>
     <string name="proxy_keep_credentials">Laisser les deux champs vides pour conserver l\'identifiant déjà enregistré</string>
     <string name="proxy_invalid_username">Supprimer les deux-points et les caractères de contrôle du nom d’utilisateur.</string>
-    <string name="proxy_invalid_password">Supprimer les caractères de contrôle du nom d’utilisateur.</string>
+    <string name="proxy_invalid_password">Supprimer les caractères de contrôle du mot de passe.</string>
     <string name="proxy_credential_too_long">Ne pas utiliser plus de 255 octets UTF-8.</string>
     <string name="proxy_save_failed">Enregistrement des paramètres du proxy impossible. Les paramètres précédents restent en cours d\'utilisation.</string>
     <string name="proxy_invalid_host">Saisir un nom d\'hôte ou une adresse IP valide, sans protocole ni port.</string>
