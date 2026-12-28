@@ -8,7 +8,7 @@ use std::{
 
 use android_bootimg::{
     cpio::{Cpio, CpioEntry},
-    layouts::BOOT_HEADER_V2,
+    layouts::{AvbFooter, BOOT_HEADER_V2},
     parser::{BootHeader, BootImage, BootImageVersion, RamdiskImage},
     patcher::BootImagePatchOption,
 };
@@ -58,7 +58,7 @@ mod android {
     use rustix::process::getuid;
     use std::{
         fs::{File, OpenOptions},
-        io::Write,
+        io::{Seek, SeekFrom, Write},
         os::fd::AsRawFd,
         path::{Path, PathBuf},
         process::Command,
@@ -264,6 +264,16 @@ mod android {
                 bail!("Failed to set rw for {partition}: {}", *libc::__errno());
             }
         }
+        // a block device takes what fits before it reports that the rest does not
+        let size = blk
+            .seek(SeekFrom::End(0))
+            .with_context(|| format!("seek end of {partition}"))?;
+        ensure!(
+            data.len() as u64 <= size,
+            "new boot image ({} bytes) does not fit into {partition} ({size} bytes)",
+            data.len()
+        );
+        blk.rewind()?;
         blk.write_all(data).context("flash boot failed")?;
         blk.sync_all().context("sync boot failed")?;
         Ok(())
@@ -527,6 +537,21 @@ fn v2_recovery_dtbo_offset(header: &BootHeader<'_>) -> u64 {
     })
 }
 
+/// An image without AVB data flashed over a larger part of a signed one leaves the old footer at
+/// the end of the partition. android-bootimg refuses a footer that points to no vbmeta, so cut it
+/// off: like magiskboot, take the image as one without AVB.
+pub(crate) fn without_stale_avb_footer(data: &[u8]) -> &[u8] {
+    let Some((image, footer)) = data.split_last_chunk::<{ AvbFooter::SIZE }>() else {
+        return data;
+    };
+    let vbmeta = AvbFooter { data: footer }.get_vbmeta_offset() as usize;
+    if footer.starts_with(b"AVBf") && !data.get(vbmeta..).is_some_and(|v| v.starts_with(b"AVB0")) {
+        image
+    } else {
+        data
+    }
+}
+
 fn parse_boot_image(data: &[u8]) -> Result<BootImage<'_>> {
     if data.starts_with(b"ANDROID!") {
         // android-bootimg slices the header and aligns blocks before returning.
@@ -550,7 +575,7 @@ fn parse_boot_image(data: &[u8]) -> Result<BootImage<'_>> {
             );
         }
     }
-    BootImage::parse(data)
+    BootImage::parse(without_stale_avb_footer(data))
 }
 
 // android-bootimg copies the v2 blocks and updates their sizes, but leaves
@@ -1671,6 +1696,134 @@ mod tests {
                 "Failed to load none/android14-6.1_kernelsu.ko"
             );
         }
+    }
+
+    #[derive(clap::Parser)]
+    struct PatchCommand {
+        #[command(flatten)]
+        args: super::BootPatchArgs,
+    }
+
+    #[derive(clap::Parser)]
+    struct RestoreCommand {
+        #[command(flatten)]
+        args: super::BootRestoreArgs,
+    }
+
+    /// Runs boot-patch or boot-restore on an image file; None when it is refused.
+    fn run_on_file(command: &str, image: &[u8]) -> Option<Vec<u8>> {
+        use clap::Parser;
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+        std::fs::write(file("boot.img"), image).unwrap();
+        std::fs::write(file("module.ko"), [b'm'; AVB_PAGE]).unwrap();
+        std::fs::write(file("ksuinit"), b"Hello, KernelSU!").unwrap();
+        let (boot, out) = (file("boot.img"), file(""));
+        let mut args = vec![command, "-b", &boot, "-o", &out, "--out-name", "new.img"];
+        let (module, init) = (file("module.ko"), file("ksuinit"));
+        let result = if command == "boot-patch" {
+            args.extend(["-m", &module, "-i", &init]);
+            super::patch(PatchCommand::parse_from(args).args)
+        } else {
+            super::restore(RestoreCommand::parse_from(args).args)
+        };
+        let output = std::fs::read(file("new.img")).ok();
+        assert_eq!(result.is_ok(), output.is_some());
+        output
+    }
+
+    const AVB_PAGE: usize = 4096;
+    const PARTITION: usize = 32 * AVB_PAGE;
+
+    /// A v4 image without AVB data: a kernel of `kernel_pages` pages and a small ramdisk.
+    fn unsigned_v4_image(kernel_pages: usize) -> Vec<u8> {
+        let mut cpio = Cpio::new();
+        add(&mut cpio, "init", b"stock init");
+        let mut ramdisk = Vec::new();
+        cpio.dump(&mut ramdisk).unwrap();
+        let mut data = vec![0; AVB_PAGE];
+        data[..8].copy_from_slice(b"ANDROID!");
+        data[8..12].copy_from_slice(&((kernel_pages * AVB_PAGE) as u32).to_le_bytes());
+        data[12..16].copy_from_slice(&(ramdisk.len() as u32).to_le_bytes());
+        data[20..24].copy_from_slice(&1584u32.to_le_bytes());
+        data[40..44].copy_from_slice(&4u32.to_le_bytes());
+        data.resize((1 + kernel_pages) * AVB_PAGE, b'k');
+        data.extend_from_slice(&ramdisk);
+        data.resize(data.len().next_multiple_of(AVB_PAGE), 0);
+        data
+    }
+
+    /// An unsigned vbmeta that libavb accepts: a header for version 1.0 without further blocks.
+    fn vbmeta() -> Vec<u8> {
+        let mut data = vec![0; 256];
+        data[..8].copy_from_slice(b"AVB0\0\0\0\x01");
+        data[128..141].copy_from_slice(b"avbtool 1.3.0");
+        data
+    }
+
+    /// Adds a vbmeta right behind the image and the footer at the end of the partition.
+    fn sign(mut data: Vec<u8>, partition: usize) -> Vec<u8> {
+        let end = data.len() as u64;
+        data.extend_from_slice(&vbmeta());
+        data.resize(partition - 64, 0);
+        data.extend_from_slice(b"AVBf\0\0\0\x01\0\0\0\0");
+        for value in [end, end, 256] {
+            data.extend_from_slice(&value.to_be_bytes());
+        }
+        data.resize(partition, 0);
+        data
+    }
+
+    fn ramdisk_has(image: &[u8], name: &str) -> bool {
+        // a left-over AVB footer is not what these images are checked for
+        let blocks = &image[..image.len() - 64];
+        let boot = parse_boot_image(blocks).unwrap();
+        let ramdisk = boot.get_blocks().get_ramdisk().unwrap();
+        super::extract_ramdisk(ramdisk).unwrap().0.exists(name)
+    }
+
+    #[test]
+    fn avb_footer_follows_the_patched_image() {
+        let output = run_on_file("boot-patch", &sign(unsigned_v4_image(4), PARTITION)).unwrap();
+        assert_eq!(output.len(), PARTITION);
+        assert!(ramdisk_has(&output, "kernelsu.ko"));
+        let footer = &output[PARTITION - 64..];
+        assert!(footer.starts_with(b"AVBf"));
+        let field = |at: usize| u64::from_be_bytes(footer[at..at + 8].try_into().unwrap()) as usize;
+        let (image_size, vbmeta_at, vbmeta_size) = (field(12), field(20), field(28));
+        assert!(image_size <= vbmeta_at && vbmeta_size == 256);
+        assert_eq!(&output[vbmeta_at..vbmeta_at + 256], vbmeta());
+    }
+
+    #[test]
+    fn signed_image_without_room_for_the_patch_is_refused() {
+        let image = unsigned_v4_image(4);
+        let roomy = run_on_file("boot-patch", &sign(image.clone(), PARTITION)).unwrap();
+        // where the vbmeta of the patched image begins is all the room that its blocks need
+        let field = &roomy[PARTITION - 44..PARTITION - 36];
+        let blocks = u64::from_be_bytes(field.try_into().unwrap()) as usize;
+        assert!(blocks > image.len());
+        let exact = blocks + 256 + 64;
+        assert!(run_on_file("boot-patch", &sign(image.clone(), exact)).is_some());
+        assert!(run_on_file("boot-patch", &sign(image, exact - 1)).is_none());
+    }
+
+    #[test]
+    fn larger_unsigned_image_over_a_signed_one_is_patched_and_restored() {
+        let signed = sign(unsigned_v4_image(4), PARTITION);
+        let mut partition = unsigned_v4_image(8);
+        // the old footer stays at the end, the vbmeta it points to is overwritten
+        partition.extend_from_slice(&signed[partition.len()..]);
+        assert!(partition[PARTITION - 64..].starts_with(b"AVBf"));
+        let patched = run_on_file("boot-patch", &partition).expect("patch refused");
+        assert!(ramdisk_has(&patched, "kernelsu.ko"));
+
+        // the patched image on the same partition, the old footer still in its place
+        let end = patched.len().min(PARTITION - 64);
+        partition[..end].copy_from_slice(&patched[..end]);
+        let restored = run_on_file("boot-restore", &partition).expect("restore refused");
+        assert!(!ramdisk_has(&restored, "kernelsu.ko"));
+        assert!(ramdisk_has(&restored, "init"));
     }
 
     #[test]

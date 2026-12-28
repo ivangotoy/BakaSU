@@ -2625,7 +2625,8 @@ pub fn patch_boot(args: &BootPatchV2Args) -> Result<()> {
     println!("- Reading boot image");
     let boot_data = fs::read(&args.boot)
         .with_context(|| format!("cannot read boot image {}", args.boot.display()))?;
-    let boot_image = BootImage::parse(&boot_data).context("cannot parse boot image")?;
+    let boot_image = BootImage::parse(boot_patch::without_stale_avb_footer(&boot_data))
+        .context("cannot parse boot image")?;
     let kernel = boot_image
         .get_blocks()
         .get_kernel()
