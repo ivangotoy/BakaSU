@@ -1,5 +1,6 @@
 #include "ksu.h"
 #include "linux/cred.h"
+#include <linux/atomic.h>
 #include <linux/err.h>
 #include <linux/fs.h>
 #include <linux/list.h>
@@ -31,7 +32,7 @@ struct uid_data {
     char package[KSU_MAX_PACKAGE_NAME];
 };
 
-static void crown_manager(const char *apk, struct list_head *uid_data, u8 signature_index)
+static void crown_manager(const char *apk, struct list_head *uid_data, u8 signature_index, int scan)
 {
     char pkg[KSU_MAX_PACKAGE_NAME];
     struct uid_data *np;
@@ -46,7 +47,7 @@ static void crown_manager(const char *apk, struct list_head *uid_data, u8 signat
         if (strncmp(np->package, pkg, KSU_MAX_PACKAGE_NAME) == 0) {
             pr_info("Crowning manager: %s uid=%d, signature_index=%d\n", pkg, np->uid, signature_index);
 
-            ksu_register_manager(np->uid, signature_index);
+            ksu_register_manager(np->uid, signature_index, scan);
             break;
         }
     }
@@ -182,7 +183,7 @@ FILLDIR_RETURN_TYPE my_actor(MY_ACTOR_CTX_ARG, const char *name, int namelen, lo
 #define S_MAGIC_COMPAT(x) ((x)->f_path.dentry->d_inode->i_sb->s_magic)
 #endif
 
-void search_manager(const char *path, int depth, struct list_head *uid_data)
+void search_manager(const char *path, int depth, struct list_head *uid_data, int scan)
 {
     int i;
     unsigned long data_app_magic = 0;
@@ -256,7 +257,7 @@ void search_manager(const char *path, int depth, struct list_head *uid_data)
             if (likely(!is_manager))
                 goto skip_iterate;
 
-            crown_manager(candidate_path, uid_data, signature_index);
+            crown_manager(candidate_path, uid_data, signature_index, scan);
 
         skip_iterate:
             list_del(&pos->list);
@@ -285,6 +286,8 @@ struct track_throne_struct {
     unsigned int flags;
 };
 
+static atomic_t scan_count = ATOMIC_INIT(0);
+
 void do_track_throne(void *data)
 {
     struct track_throne_struct *tts = (struct track_throne_struct *)data;
@@ -298,6 +301,9 @@ void do_track_throne(void *data)
     loff_t pos = 0;
     loff_t line_start = 0;
     char buf[KSU_MAX_PACKAGE_NAME];
+    bool complete = false;
+    // scans can overlap: the number keeps an older one from dropping what a newer one found
+    int scan = atomic_inc_return(&scan_count);
 
     // init uid list head
     INIT_LIST_HEAD(&uid_list);
@@ -327,13 +333,17 @@ void do_track_throne(void *data)
         char *uid = NULL;
         u32 res;
 
-        if (count != sizeof(chr))
+        if (count != sizeof(chr)) {
+            // a read error (-EINTR if we are killed) is no end of file, and Android creates the list empty
+            complete = count == 0 && !list_empty(&uid_list);
             break;
+        }
         if (chr != '\n')
             continue;
 
         count = ksu_kernel_read_compat(fp, buf, sizeof(buf) - 1, &line_start);
-        if (count <= 0) {
+        // the read moved line_start: short of the line's end only if it broke off or buf is full
+        if (count <= 0 || (line_start < pos && count < (ssize_t)sizeof(buf) - 1)) {
             break;
         }
         buf[count] = '\0';
@@ -369,20 +379,23 @@ void do_track_throne(void *data)
 
     filp_close(fp, 0);
 
+    if (!complete)
+        pr_err("%s: packages list is incomplete, keep managers and allowlist\n", __func__);
+
     if (flags & TRACK_THRONE_PRUNE_ONLY)
         goto prune;
 
-    // unregister all managers first
-    ksu_unregister_all_manager();
-
     pr_info("Searching for manager(s)...\n");
-    search_manager("/data/app", 2, &uid_list);
+    search_manager("/data/app", 2, &uid_list, scan);
     pr_info("Manager search finished\n");
-    ksu_revalidate_last_manager();
+    // only now: a manager opened during the search must still be one
+    if (complete)
+        ksu_unregister_missing_manager(scan);
 
 prune:
     // then prune the allowlist
-    ksu_prune_allowlist(is_uid_exist, &uid_list);
+    if (complete)
+        ksu_prune_allowlist(is_uid_exist, &uid_list);
 out:
     // free uid_list
     list_for_each_entry_safe (np, n, &uid_list, list) {

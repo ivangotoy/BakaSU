@@ -99,6 +99,8 @@ void __init ksu_module_blacklist_init(const char *modules)
         pr_err("module_blacklist: cannot allocate blacklist\n");
         return;
     }
+    // kbuild turns '-' into '_' in module names and the kernel compares byte for byte
+    strreplace(blacklist + existing_len, '-', '_');
 
     *kernel_module_blacklist = blacklist;
     orig_blacklist = (char *)existing;

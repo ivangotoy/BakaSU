@@ -14,6 +14,7 @@ u16 ksu_last_manager_appid = KSU_INVALID_APPID;
 struct ksu_manager_node {
     u8 signature_index;
     u16 appid;
+    int scan; // the newest scan that found it
     struct list_head list;
     struct rcu_head rcu;
 };
@@ -50,32 +51,31 @@ bool is_manager(void)
     return ksu_is_manager_uid(ksu_get_uid_t(current_uid()));
 }
 
-void ksu_register_manager(u32 uid, u8 signature_index)
+void ksu_register_manager(u32 uid, u8 signature_index, int scan)
 {
-    struct ksu_manager_node *node;
-    u16 appid;
-
-    if (ksu_is_manager_uid(uid))
-        return;
-
-    node = kzalloc(sizeof(*node), GFP_ATOMIC);
-    if (unlikely(!node))
-        return;
-
-    appid = uid % PER_USER_RANGE;
-
-    node->appid = appid;
-    node->signature_index = signature_index;
+    struct ksu_manager_node *node, *pos;
+    u16 appid = uid % PER_USER_RANGE;
 
     mutex_lock(&ksu_uid_policy_mutex);
     spin_lock(&ksu_manager_list_write_lock);
 
-    if (ksu_is_manager_uid(uid)) {
-        spin_unlock(&ksu_manager_list_write_lock);
-        mutex_unlock(&ksu_uid_policy_mutex);
-        kfree(node);
-        return;
+    list_for_each_entry (pos, &ksu_manager_appid_list, list) {
+        if (pos->appid != appid)
+            continue;
+        if (pos->scan < scan) {
+            pos->scan = scan;
+            WRITE_ONCE(pos->signature_index, signature_index);
+        }
+        goto unlock;
     }
+
+    node = kzalloc(sizeof(*node), GFP_ATOMIC);
+    if (unlikely(!node))
+        goto unlock;
+
+    node->appid = appid;
+    node->signature_index = signature_index;
+    node->scan = scan;
 
     list_add_tail_rcu(&node->list, &ksu_manager_appid_list);
 
@@ -89,6 +89,10 @@ void ksu_register_manager(u32 uid, u8 signature_index)
     mutex_unlock(&ksu_uid_policy_mutex);
     ksu_uid_policy_notify();
     return;
+
+unlock:
+    spin_unlock(&ksu_manager_list_write_lock);
+    mutex_unlock(&ksu_uid_policy_mutex);
 }
 
 void ksu_unregister_manager(u32 uid)
@@ -174,7 +178,8 @@ void ksu_unregister_manager_by_signature_index(u8 signature_index)
         ksu_uid_policy_notify();
 }
 
-void ksu_unregister_all_manager(void)
+// at the end of a scan: drop the managers that neither it nor a newer one found
+void ksu_unregister_missing_manager(int scan)
 {
     struct ksu_manager_node *node, *pos, *tmp;
     bool changed = false;
@@ -183,6 +188,8 @@ void ksu_unregister_all_manager(void)
     spin_lock(&ksu_manager_list_write_lock);
 
     list_for_each_entry_safe (pos, tmp, &ksu_manager_appid_list, list) {
+        if (pos->scan >= scan)
+            continue;
         list_del_rcu(&pos->list);
         kfree_rcu(pos, rcu);
         changed = true;
@@ -190,17 +197,17 @@ void ksu_unregister_all_manager(void)
 
     spin_unlock(&ksu_manager_list_write_lock);
 
-    if (changed) {
-        WRITE_ONCE(ksu_last_manager_appid, KSU_INVALID_APPID);
+    // before the change is announced, or its readers keep an appid that is no manager any more
+    ksu_revalidate_last_manager();
+    if (changed)
         ksu_uid_policy_changed();
-    }
     mutex_unlock(&ksu_uid_policy_mutex);
 
     if (changed)
         ksu_uid_policy_notify();
 }
 
-// after a rescan: keep the last manager if it is registered again, else the first registered one
+// after a rescan: keep the last manager if it is still registered, else the first registered one
 // (or none), so GET_MANAGER_APPID never reports an appid that is no manager any more
 void ksu_revalidate_last_manager(void)
 {

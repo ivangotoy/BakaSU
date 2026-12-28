@@ -1376,6 +1376,7 @@ mod tests {
         DEFAULT_BLOCK_MODULES, EARLIER_DEFAULT_BLOCK_MODULES, KSU_BLOCK_MODULES_CONFIG,
         backup_sha1_matches, block_modules_entry, format_kmi, is_gki_version, parse_boot_image,
         parse_kmi, parse_kmi_from_boot, remove_ksu_entries, repack_with_ramdisk,
+        valid_block_modules,
     };
 
     fn sha1_hex(data: &[u8]) -> String {
@@ -1414,6 +1415,34 @@ mod tests {
         );
         assert_eq!(block_modules_entry(Some(String::new()), Some(b"a")), "");
         assert_eq!(block_modules_entry(Some("x".into()), Some(b"a")), "x");
+    }
+
+    #[test]
+    fn block_modules_list_limits() {
+        let longest = "a".repeat(255);
+        for list in ["", "a", "vr,my_mod2", longest.as_str()] {
+            assert!(valid_block_modules(list), "{list:?} refused");
+        }
+        let too_long = "a".repeat(256);
+        for list in [
+            too_long.as_str(),
+            ",",
+            ",a",
+            "a,",
+            "a,,b",
+            "a b",
+            "a.ko",
+            "a\n",
+        ] {
+            assert!(!valid_block_modules(list), "{list:?} accepted");
+        }
+    }
+
+    #[test]
+    fn list_with_a_dash_is_kept_by_a_repatch() {
+        // '-' and '_' name the same module, either may be written
+        let kept = block_modules_entry(None, Some(b"foo-bar,baz"));
+        assert_eq!(kept.replace('-', "_"), "foo_bar,baz");
     }
 
     #[test]
