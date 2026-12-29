@@ -19,6 +19,9 @@ class SuSFSConfigHelper(
     companion object {
         private const val TAG = "SuSFSConfigHelper"
         const val CURRENT_VERSION: Int = 2
+
+        // userspace/ksud/src/android/susfs/config/cli.rs prints one such line per value it leaves out
+        private const val NOT_RESTORED = "Not restored, no start could apply it: "
     }
 
     private val gson = Gson()
@@ -308,23 +311,30 @@ class SuSFSConfigHelper(
         }
     }
 
-    suspend fun importConfigFromUri(context: Context, uri: Uri): Boolean = withContext(Dispatchers.IO) {
+    /** The values of the backup that ksud left out, null when nothing was imported. */
+    suspend fun importConfigFromUri(context: Context, uri: Uri): List<String>? = withContext(Dispatchers.IO) {
         val tempFile = File.createTempFile("susfs_restore", ".json", context.cacheDir)
         try {
             val fileName = DocumentFile.fromSingleUri(context, uri)?.name.orEmpty()
             if (!fileName.endsWith(".json", ignoreCase = true)) {
                 Log.e(TAG, "Rejected SUSFS backup with invalid extension: $fileName")
-                return@withContext false
+                return@withContext null
             }
 
             context.contentResolver.openInputStream(uri)?.use { input ->
                 tempFile.outputStream().use { output -> input.copyTo(output) }
-            } ?: return@withContext false
+            } ?: return@withContext null
 
-            executeConfigMutation("restore ${shellQuote(tempFile.absolutePath)}")
+            val result = configMutex.withLock {
+                executeConfigMutationLocked("restore ${shellQuote(tempFile.absolutePath)}", emptyList())
+            }
+            if (!result.success) return@withContext null
+            result.stderr.lines()
+                .filter { it.startsWith(NOT_RESTORED) }
+                .map { it.removePrefix(NOT_RESTORED) }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to restore SUSFS config", e)
-            false
+            null
         } finally {
             tempFile.delete()
         }
@@ -334,13 +344,13 @@ class SuSFSConfigHelper(
         command: String,
         currentKernelCommands: List<String> = emptyList(),
     ): Boolean = configMutex.withLock {
-        executeConfigMutationLocked(command, currentKernelCommands)
+        executeConfigMutationLocked(command, currentKernelCommands).success
     }
 
     private suspend fun executeConfigMutationLocked(
         command: String,
         currentKernelCommands: List<String>,
-    ): Boolean {
+    ): CommandResult {
         currentKernelCommands.forEach { currentKernelCommand ->
             val result = executeSusfsCommand(currentKernelCommand)
             if (!result.success) {
@@ -348,7 +358,7 @@ class SuSFSConfigHelper(
                     TAG,
                     "SUSFS kernel command failed: $currentKernelCommand: ${result.stderr}",
                 )
-                return false
+                return result
             }
         }
 
@@ -359,7 +369,7 @@ class SuSFSConfigHelper(
         } else {
             Log.e(TAG, "SUSFS config command failed: $command: ${result.stderr}")
         }
-        return result.success
+        return result
     }
 
     private suspend fun executeSusfsCommand(command: String): CommandResult = withContext(Dispatchers.IO) {

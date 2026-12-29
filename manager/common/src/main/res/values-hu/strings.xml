@@ -436,6 +436,7 @@
     <string name="susfs_backup_import_success">Beállítások importálása sikeres</string>
     <string name="susfs_backup_export_failed">Nem sikerült exportálni a beállításokat</string>
     <string name="susfs_backup_import_failed">Nem sikerült importálni a beállításokat</string>
+    <string name="susfs_backup_import_left_out">Ezek az értékek nem lettek importálva, mert nem alkalmazhatók</string>
     <string name="susfs_backup_import_confirm_title">Importálás megerősítése</string>
     <string name="susfs_backup_import_confirm_message">Ez felül fog írni minden SuSFS beállítást és beállított paramétert. Mehet?</string>
     <string name="susfs_backup_import_label">Importál</string>
