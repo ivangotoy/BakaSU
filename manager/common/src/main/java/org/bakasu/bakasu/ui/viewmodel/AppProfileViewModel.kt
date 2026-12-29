@@ -150,7 +150,7 @@ class AppProfileViewModel(
             }
 
             is AppProfileUiAction.ControlApp -> viewModelScope.launch {
-                controlApp(packageName, action.action)
+                controlApp(packageName, uid, action.action)
                     .onSuccess {
                         if (device == ManagerDevice.WEAR && action.action == AppControlAction.FORCE_STOP) {
                             mutableEvents.emit(AppProfileUiEvent.ForceStopped)
