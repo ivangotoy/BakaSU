@@ -240,7 +240,7 @@ fun DynamicManagerAppsPage(
     onClear: () -> Unit,
     onSelect: (DynamicManagerApp) -> Unit,
 ) {
-    var pending by remember { mutableStateOf<DynamicManagerApp?>(null) }
+    var pending by rememberSaveable { mutableStateOf<DynamicManagerApp?>(null) }
     val grant = rememberConfirmDialog(
         stringResource(R.string.dynamic_manager_grant_confirm_title),
         stringResource(R.string.dynamic_manager_grant_confirm_message),
@@ -346,7 +346,7 @@ fun UmountPage(viewModel: UmountManagerScreenViewModel, onBack: () -> Unit, onOp
 
 @Composable
 private fun UmountPage(state: UmountManagerUiState, onBack: () -> Unit, onOpenPanel: (() -> Unit)?, query: String = "", onEditSearch: (() -> Unit)? = null, onRemove: (UmountPath) -> Unit) {
-    var selected by remember { mutableStateOf<UmountPath?>(null) }
+    var selected by rememberSaveable { mutableStateOf<UmountPath?>(null) }
     val remove = rememberConfirmDialog(stringResource(R.string.delete), stringResource(R.string.confirm_delete), destructive = true) {
         selected?.let(onRemove)
         selected = null
@@ -393,6 +393,7 @@ fun AddUmountPage(onBack: () -> Unit, viewModel: UmountManagerScreenViewModel = 
     var path by rememberSaveable { mutableStateOf("") }
     var flags by rememberSaveable { mutableStateOf("0") }
     LaunchedEffect(viewModel) {
+        if (!viewModel.isAdding) submitting = false
         viewModel.events.collect {
             if (it is UmountManagerUiEvent.Message && it.added && submitting) {
                 submitting = false
@@ -440,7 +441,7 @@ fun AddUmountPage(onBack: () -> Unit, viewModel: UmountManagerScreenViewModel = 
 
 @Composable
 fun UninstallPage(onBack: () -> Unit, onStart: (restore: Boolean) -> Unit) {
-    var selected by remember { mutableStateOf(UninstallType.PERMANENT) }
+    var selected by rememberSaveable { mutableStateOf(UninstallType.PERMANENT) }
     val confirm = rememberConfirmDialog(stringResource(selected.title), stringResource(selected.message), destructive = true) {
         onStart(selected == UninstallType.RESTORE_STOCK_IMAGE)
     }

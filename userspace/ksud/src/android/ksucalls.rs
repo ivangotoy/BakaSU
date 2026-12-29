@@ -364,7 +364,7 @@ pub fn get_uid_policy_event_fd(generation: u64) -> Result<RawFd> {
     ksuctl(uapi::KSU_IOCTL_GET_UID_POLICY_EVENT_FD, &raw mut cmd)
 }
 
-/// Get mark status for a process (pid=0 returns total marked count)
+/// Get mark status for a process
 pub fn mark_get(pid: i32) -> Result<u32> {
     let mut cmd = uapi::ksu_manage_mark_cmd {
         operation: uapi::KSU_MARK_GET_RUST,

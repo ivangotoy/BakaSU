@@ -6,7 +6,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -47,13 +47,14 @@ private fun DownloadsPage(
     onOpen: (DownloadState) -> Unit,
 ) {
     val listState = rememberTransformingLazyColumnState()
-    var pendingRemoval by remember { mutableStateOf<Int?>(null) }
+    // Download ids start again with the app, the start time tells whether it is still the same download.
+    var pendingRemoval by rememberSaveable { mutableStateOf<Pair<Int, Long>?>(null) }
     val deleteLabel = stringResource(R.string.delete)
     val removeDialog = rememberConfirmDialog(
         stringResource(AppR.string.wear_download_remove_title),
         stringResource(AppR.string.wear_download_remove_message),
         destructive = true,
-        onConfirm = { pendingRemoval?.let(onRemove) },
+        onConfirm = { downloads.firstOrNull { it.id to it.startedAt == pendingRemoval }?.let { onRemove(it.id) } },
     )
     val clearDialog = rememberConfirmDialog(
         stringResource(AppR.string.wear_download_clear_all),
@@ -74,7 +75,7 @@ private fun DownloadsPage(
                 spec,
                 listState.isScrollInProgress,
                 primary = IconAction(Icons.Rounded.Delete, deleteLabel, {
-                    pendingRemoval = task.id
+                    pendingRemoval = task.id to task.startedAt
                     removeDialog.show()
                 }, destructive = true),
                 content = {

@@ -15,7 +15,7 @@ data class ModuleReleaseAsset(
     val downloadCount: Int?,
     val expected: ExpectedFile? = null,
     val verificationRequired: Boolean = false,
-) {
+) : java.io.Serializable {
     fun hasSameIdentity(other: ModuleReleaseAsset): Boolean = name == other.name && downloadUrl == other.downloadUrl
 
     fun hasSameVerification(other: ModuleReleaseAsset): Boolean = verificationRequired == other.verificationRequired &&
