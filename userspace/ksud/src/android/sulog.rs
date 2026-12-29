@@ -18,7 +18,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use chrono::{Datelike, Days, Local, NaiveDate};
+use chrono::{DateTime, Datelike, Days, Local, NaiveDate};
 
 use crate::{
     android::{ksucalls, module::module_config, utils},
@@ -368,6 +368,17 @@ fn parse_log_name(path: &Path) -> Option<(NaiveDate, u32)> {
     Some((NaiveDate::parse_from_str(date_str, "%Y-%m-%d").ok()?, index))
 }
 
+/// Android sets a clock older than the build to the build date, until the network tells the real time
+fn is_build_date(date: NaiveDate) -> bool {
+    utils::getprop("ro.build.date.utc")
+        .and_then(|value| DateTime::from_timestamp(value.trim().parse().ok()?, 0))
+        .is_some_and(|build| {
+            let build_day = build.with_timezone(&Local).date_naive();
+            // The clock runs on past midnight, and the time zone may be set later too
+            (date - build_day).num_days().abs() <= 1
+        })
+}
+
 fn cleanup_expired_logs(retention_days: u64) -> Result<()> {
     let log_dir = Path::new(defs::LOG_DIR);
     if !log_dir.exists() {
@@ -375,6 +386,10 @@ fn cleanup_expired_logs(retention_days: u64) -> Result<()> {
     }
 
     let today = Local::now().date_naive();
+    if is_build_date(today) {
+        // Probably not the real date: it tells the age of no log
+        return Ok(());
+    }
     let cutoff = today
         .checked_sub_days(Days::new(retention_days.saturating_sub(1)))
         .unwrap_or(NaiveDate::MIN);
@@ -394,7 +409,7 @@ fn cleanup_expired_logs(retention_days: u64) -> Result<()> {
         if log_date >= cutoff {
             continue;
         }
-        if clock_unset(log_date) && !clock_unset(today) {
+        if !clock_unset(today) && (clock_unset(log_date) || is_build_date(log_date)) {
             undated.push((log_date, index, path));
         } else {
             fs::remove_file(&path)
