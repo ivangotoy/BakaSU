@@ -47,6 +47,8 @@ data class ModuleUiState(
     val isNeedRefresh: Boolean = false,
     val showMoreModuleInfo: Boolean = false,
     val pendingRemovals: Set<String> = emptySet(),
+    // why moduleList is empty although modules may be installed
+    val loadError: String? = null,
 )
 
 sealed interface ModuleUiAction {
@@ -87,6 +89,7 @@ private data class ModuleControls(
     val moduleSizes: Map<String, String> = emptyMap(),
     val pendingRemovals: Set<String> = emptySet(),
     val sortEnabledSnapshot: Map<String, Boolean> = emptyMap(),
+    val loadError: String? = null,
 )
 
 class ModuleViewModel(
@@ -136,6 +139,7 @@ class ModuleViewModel(
             isNeedRefresh = local.isNeedRefresh,
             showMoreModuleInfo = preferences.showMoreModuleInfo,
             pendingRemovals = local.pendingRemovals,
+            loadError = local.loadError.takeIf { source.modules.isEmpty() },
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, ModuleUiState())
     val uiState: StateFlow<ModuleUiState> = state
@@ -236,12 +240,14 @@ class ModuleViewModel(
                     it.copy(
                         isNeedRefresh = false,
                         sortEnabledSnapshot = currentEnabledSnapshot(),
+                        loadError = null,
                     )
                 }
                 mutableEvents.tryEmit(ModuleUiEvent.RefreshCompleted)
                 if (needsLocalNetworkPermission) mutableEvents.emit(ModuleUiEvent.LocalNetworkPermissionRequired)
             }
             .onFailure { error ->
+                controls.update { it.copy(loadError = error.message?.ifBlank { null } ?: error.toString()) }
                 mutableEvents.tryEmit(ModuleUiEvent.Error(error.message.orEmpty()))
             }
     }

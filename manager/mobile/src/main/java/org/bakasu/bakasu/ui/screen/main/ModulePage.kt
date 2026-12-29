@@ -128,7 +128,6 @@ import com.kyant.capsule.ContinuousRoundedRectangle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.bakasu.bakasu.R
@@ -331,13 +330,6 @@ fun ModulePage(bottomPadding: Dp) {
         }
     }
 
-    // here and not in ModuleList: the list may be empty because it could not be read
-    LaunchedEffect(viewModel) {
-        viewModel.events.filterIsInstance<ModuleUiEvent.Error>().collectLatest { event ->
-            if (event.message.isNotBlank()) snackBarHost.showReplacingSnackbar(event.message)
-        }
-    }
-
     LaunchedEffect(Unit) {
         viewModel.dispatch(ModuleUiAction.Search(""))
         if (uiState.moduleList.isEmpty() || uiState.isNeedRefresh) {
@@ -488,7 +480,7 @@ fun ModulePage(bottomPadding: Dp) {
                         )
                         Text(
                             text =
-                                if (uiState.search.isNotEmpty()) {
+                                uiState.loadError ?: if (uiState.search.isNotEmpty()) {
                                     stringResource(R.string.search_no_any_match)
                                 } else {
                                     stringResource(R.string.module_empty)
@@ -716,8 +708,9 @@ private fun ModuleList(
                     }
                 }
 
-                // shown by ModulePage
-                is ModuleUiEvent.Error -> Unit
+                is ModuleUiEvent.Error -> if (event.message.isNotBlank()) {
+                    snackBarHost.showReplacingSnackbar(event.message)
+                }
 
                 ModuleUiEvent.RefreshCompleted -> Unit
 

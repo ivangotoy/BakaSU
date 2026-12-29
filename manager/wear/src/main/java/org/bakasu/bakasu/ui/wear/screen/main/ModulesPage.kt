@@ -158,7 +158,7 @@ fun ModulesPage(
         ) { spec ->
             if (state.moduleList.isEmpty()) {
                 item {
-                    EmptyState(spec, Icons.Rounded.Extension, stringResource(R.string.module_empty))
+                    EmptyState(spec, Icons.Rounded.Extension, state.loadError ?: stringResource(R.string.module_empty))
                 }
             }
             moduleItems(state, spec, listState, moduleIcons, onModuleClick, onWebUi, onExecute, onAddShortcut)
