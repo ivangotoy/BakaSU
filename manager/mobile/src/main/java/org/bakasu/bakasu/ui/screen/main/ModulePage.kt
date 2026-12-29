@@ -128,6 +128,7 @@ import com.kyant.capsule.ContinuousRoundedRectangle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.bakasu.bakasu.R
@@ -327,6 +328,13 @@ fun ModulePage(bottomPadding: Dp) {
                     snackBarHost.showReplacingSnackbar("Error processing module file: ${e.message}")
                 }
             }
+        }
+    }
+
+    // here and not in ModuleList: the list may be empty because it could not be read
+    LaunchedEffect(viewModel) {
+        viewModel.events.filterIsInstance<ModuleUiEvent.Error>().collectLatest { event ->
+            if (event.message.isNotBlank()) snackBarHost.showReplacingSnackbar(event.message)
         }
     }
 
@@ -708,9 +716,8 @@ private fun ModuleList(
                     }
                 }
 
-                is ModuleUiEvent.Error -> if (event.message.isNotBlank()) {
-                    snackBarHost.showReplacingSnackbar(event.message)
-                }
+                // shown by ModulePage
+                is ModuleUiEvent.Error -> Unit
 
                 ModuleUiEvent.RefreshCompleted -> Unit
 
