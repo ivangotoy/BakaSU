@@ -21,6 +21,8 @@ fun rememberTemplateImport(viewModel: TemplateViewModel, onMessage: (String) -> 
     val context = LocalContext.current
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     val imported = stringResource(R.string.app_profile_template_import_success)
+    val partlyImported = stringResource(R.string.susfs_entry_import_success)
+    val syncIncomplete = stringResource(R.string.repo_error_network)
     val emptyExport = stringResource(R.string.app_profile_template_export_empty)
     val emptyClipboard = stringResource(R.string.app_profile_template_import_empty)
     val exported = stringResource(R.string.app_profile_export_to_clipboard)
@@ -28,9 +30,13 @@ fun rememberTemplateImport(viewModel: TemplateViewModel, onMessage: (String) -> 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
-                TemplateUiEvent.ImportCompleted -> {
-                    show(imported)
+                is TemplateUiEvent.ImportCompleted -> {
+                    show(if (event.failed == 0) imported else partlyImported.format(event.saved, event.failed))
                     viewModel.dispatch(TemplateUiAction.Refresh())
+                }
+
+                TemplateUiEvent.SyncIncomplete -> {
+                    show(syncIncomplete)
                 }
 
                 is TemplateUiEvent.Exported -> {

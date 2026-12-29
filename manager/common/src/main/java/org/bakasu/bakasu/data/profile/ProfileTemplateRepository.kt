@@ -18,6 +18,7 @@ import org.bakasu.bakasu.data.shell.KsuCliRepository
 import org.bakasu.bakasu.domain.model.ProfileTemplate
 import org.bakasu.bakasu.domain.model.ProfileTemplateException
 import org.bakasu.bakasu.domain.model.ProfileTemplateFailure
+import org.bakasu.bakasu.domain.model.ProfileTemplateImport
 import org.bakasu.bakasu.domain.model.isValidTemplateId
 import org.bakasu.bakasu.profile.Capabilities
 import org.bakasu.bakasu.profile.Groups
@@ -106,25 +107,31 @@ class ProfileTemplateRepository(
         }
     }
 
-    suspend fun import(json: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun import(json: String): Result<ProfileTemplateImport> = withContext(Dispatchers.IO) {
         runCatching {
             val array = runCatching { JSONArray(json) }.getOrElse {
                 JSONArray().apply { put(JSONObject(json)) }
             }
             var saved = 0
+            var failed = 0
             (0 until array.length()).forEach { index ->
-                val value = array.optJSONObject(index) ?: return@forEach
-                val parsed = value.toTemplate() ?: return@forEach
-                if (ksuCliRepository.setAppProfileTemplate(
+                // A comma at the end of the list leaves an empty entry.
+                if (runCatching { array.getString(index) }.isFailure) return@forEach
+                val parsed = array.optJSONObject(index)?.toTemplate()
+                if (parsed != null &&
+                    ksuCliRepository.setAppProfileTemplate(
                         parsed.id,
                         parsed.copy(local = true).toJson().toString(),
                     )
                 ) {
                     saved++
+                } else {
+                    failed++
                 }
             }
             check(saved > 0) { "No valid templates" }
             refreshLocalCache()
+            ProfileTemplateImport(saved, failed)
         }
     }
 
@@ -152,21 +159,30 @@ class ProfileTemplateRepository(
             .mapCatching { JSONArray(it) }
             .getOrElse { return false }
         var fetchedAny = ids.length() == 0
+        var complete = true
         (0 until ids.length()).forEach { index ->
             val id = ids.optString(index)
             val body = networkRequestRepository.fetch(TEMPLATE_URL.format(id)).getOrNull()
-                ?: return@forEach
+            // Only now: the user may have saved this id while the request was running.
+            val owned = readTemplate(id)?.local == true
+            if (body == null) {
+                if (!owned) complete = false
+                return@forEach
+            }
             val template =
                 runCatching { JSONObject(body).toTemplate() }.getOrNull() ?: return@forEach
-            if (ksuCliRepository.setAppProfileTemplate(
+            if (owned ||
+                ksuCliRepository.setAppProfileTemplate(
                     id,
                     template.copy(local = false).toJson().toString(),
                 )
             ) {
                 fetchedAny = true
+            } else {
+                complete = false
             }
         }
-        fetchedAny
+        fetchedAny && complete
     }.getOrDefault(false)
 
     private fun readTemplate(id: String): ProfileTemplate? = runCatching {

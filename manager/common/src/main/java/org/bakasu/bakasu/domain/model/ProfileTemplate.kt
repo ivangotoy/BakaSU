@@ -25,6 +25,8 @@ data class ProfileTemplate(
     val hasFlags: Boolean = true,
 )
 
+data class ProfileTemplateImport(val saved: Int, val failed: Int)
+
 sealed interface ProfileTemplateFailure {
     data object Empty : ProfileTemplateFailure
     data object NotFound : ProfileTemplateFailure
