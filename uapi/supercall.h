@@ -147,7 +147,7 @@ struct ksu_get_wrapper_fd_cmd {
 struct ksu_manage_mark_cmd {
     __u32 operation; /* Input: KSU_MARK_* */
     __s32 pid; /* Input: target pid (0 for all processes) */
-    __u32 result; /* Output: for get operation - mark status or reg_count */
+    __u32 result; /* Output: for get operation - mark status */
 };
 
 DEFINE_KSU_UAPI_CONST(__u32, KSU_MARK_GET, 1)

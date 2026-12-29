@@ -280,10 +280,9 @@ enum Debug {
 
 #[derive(clap::Subcommand, Debug)]
 enum MarkCommand {
-    /// Get mark status for a process (or all)
+    /// Get mark status for a process
     Get {
-        /// target pid (0 for total count)
-        #[arg(default_value = "0")]
+        /// target pid
         pid: i32,
     },
 
@@ -1003,4 +1002,49 @@ pub fn run() -> Result<()> {
         log::error!("Error: {e:?}");
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Args, Commands, Debug, MarkCommand};
+    use clap::{CommandFactory, Parser};
+
+    fn mark_command(args: &[&str]) -> Option<MarkCommand> {
+        let args = ["ksud", "debug", "mark"].iter().chain(args);
+        match Args::try_parse_from(args).ok()?.command {
+            Commands::Debug {
+                command: Debug::Mark { command },
+            } => Some(command),
+            _ => None,
+        }
+    }
+
+    // the kernel looks up one process and keeps no total, pid 0 is refused
+    #[test]
+    fn mark_get_help_offers_only_a_single_process() {
+        let mut args = Args::command();
+        let get = ["debug", "mark", "get"]
+            .iter()
+            .fold(&mut args, |command, name| {
+                command.find_subcommand_mut(name).unwrap()
+            });
+        let help = get.render_long_help().to_string();
+
+        for offer in ["0 for total", "(or all)", "[default: 0]"] {
+            assert!(!help.contains(offer), "{offer:?} is offered:\n{help}");
+        }
+    }
+
+    #[test]
+    fn mark_and_unmark_without_a_pid_mean_all_processes() {
+        assert!(matches!(
+            mark_command(&["mark"]),
+            Some(MarkCommand::Mark { pid: 0 })
+        ));
+        assert!(matches!(
+            mark_command(&["unmark"]),
+            Some(MarkCommand::Unmark { pid: 0 })
+        ));
+        assert!(mark_command(&["get", "1"]).is_some());
+    }
 }

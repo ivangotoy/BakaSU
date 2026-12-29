@@ -49,6 +49,8 @@ class UmountManagerScreenViewModel(
 ) : ViewModel() {
     private val mutableEvents = MutableSharedFlow<UmountManagerUiEvent>(extraBufferCapacity = 1)
     val events: SharedFlow<UmountManagerUiEvent> = mutableEvents.asSharedFlow()
+    var isAdding = false
+        private set
 
     val state: StateFlow<UmountManagerUiState> = observeState()
         .map { source ->
@@ -84,7 +86,9 @@ class UmountManagerScreenViewModel(
         added: Boolean = false,
     ) {
         viewModelScope.launch {
+            if (added) isAdding = true
             val success = command().isSuccess
+            if (added) isAdding = false
             val message = if (success) successMessage else R.string.operation_failed
             mutableEvents.emit(UmountManagerUiEvent.Message(message, success, added))
         }
