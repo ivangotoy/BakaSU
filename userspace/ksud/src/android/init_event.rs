@@ -85,6 +85,7 @@ pub fn on_post_fs_data() -> Result<()> {
     assets::ensure_binaries(true).with_context(|| "Failed to extract bin assets")?;
 
     crate::android::hot_install::clean_trash();
+    crate::anykernel3::clean_leftovers();
 
     // if we are in safe mode, we should disable all modules
     if safe_mode {

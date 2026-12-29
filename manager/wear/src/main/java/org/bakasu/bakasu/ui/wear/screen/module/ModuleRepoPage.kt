@@ -23,6 +23,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -224,7 +225,8 @@ private fun catalogModuleViewModel(moduleId: String, repositoryUrl: String): Mod
 
 @Composable
 private fun rememberModuleDownload(module: CatalogModule?, installer: ModuleInstaller): (ModuleReleaseAsset) -> Unit {
-    var pendingAsset by remember { mutableStateOf<ModuleReleaseAsset?>(null) }
+    if (module == null) return {}
+    var pendingAsset by rememberSaveable { mutableStateOf<ModuleReleaseAsset?>(null) }
     val thenInstall = stringResource(AppR.string.wear_download_then_install)
     val asset = pendingAsset
     val confirmDialog = rememberConfirmDialog(
@@ -232,7 +234,7 @@ private fun rememberModuleDownload(module: CatalogModule?, installer: ModuleInst
         message = if (asset != null) stringResource(AppR.string.wear_catalog_summary, asset.name, formatFileSize(asset.size ?: 0L)) + "\n" + thenInstall else "",
         icon = Icons.Rounded.Download,
     ) {
-        if (module != null && asset != null && module.assetPresentation(asset, ManagerDevice.WEAR).downloadable) installer.download(module, asset)
+        if (asset != null && module.assetPresentation(asset, ManagerDevice.WEAR).downloadable) installer.download(module, asset)
     }
     return { asset ->
         pendingAsset = asset

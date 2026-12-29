@@ -4,7 +4,7 @@ data class UmountPath(
     val path: String,
     val flags: Int,
     val persistent: Boolean,
-)
+) : java.io.Serializable
 
 data class UmountState(
     val paths: List<UmountPath> = emptyList(),
