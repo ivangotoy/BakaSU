@@ -66,7 +66,7 @@ fun SusPathTab(
     val subtypes = listOf(subtypePath, subtypeLoop)
 
     RegisterSuSFSRefresh(onRegisterRefresh) { config, _ ->
-        entries = config.sus_path
+        config?.let { entries = it.sus_path }
     }
 
     LaunchedEffect(showManualAdd) {

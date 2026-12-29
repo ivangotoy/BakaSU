@@ -37,6 +37,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.dropUnlessResumed
 import kotlinx.coroutines.flow.collectLatest
@@ -89,6 +91,9 @@ fun TemplateEditorScreen(
     LaunchedEffect(Unit) {
         scrollBehavior.state.heightOffset = scrollBehavior.state.heightOffsetLimit
     }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.dispatch(TemplateEditorUiAction.Resumed)
+    }
     LaunchedEffect(viewModel) {
         viewModel.events.collectLatest { event ->
             when (event) {
@@ -125,6 +130,7 @@ fun TemplateEditorScreen(
                     stringResource(R.string.app_profile_template_edit)
                 },
                 readOnly = readOnly,
+                isCreation = isCreation,
                 summary = titleSummary,
                 onBack = dropUnlessResumed {
                     if (readOnly) navigator.pop() else navigator.setResult("template_edit", true)
@@ -287,6 +293,7 @@ fun toAppProfile(templateInfo: ProfileTemplate): AppProfile {
 private fun TopBar(
     title: String,
     readOnly: Boolean,
+    isCreation: Boolean,
     summary: String = "",
     onBack: () -> Unit,
     onDelete: () -> Unit = {},
@@ -314,11 +321,13 @@ private fun TopBar(
             if (readOnly) {
                 return@AppTopAppBar
             }
-            TopBarIconPill(onClick = onDelete) {
-                Icon(
-                    Icons.TwoTone.DeleteForever,
-                    contentDescription = stringResource(id = R.string.app_profile_template_delete),
-                )
+            if (!isCreation) {
+                TopBarIconPill(onClick = onDelete) {
+                    Icon(
+                        Icons.TwoTone.DeleteForever,
+                        contentDescription = stringResource(id = R.string.app_profile_template_delete),
+                    )
+                }
             }
             TopBarIconPill(onClick = onSave) {
                 Icon(

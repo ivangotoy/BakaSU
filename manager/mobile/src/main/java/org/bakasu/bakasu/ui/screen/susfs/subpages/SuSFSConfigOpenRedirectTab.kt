@@ -72,7 +72,7 @@ fun OpenRedirectTab(
     )
 
     RegisterSuSFSRefresh(onRegisterRefresh) { config, _ ->
-        entries = config.open_redirect
+        config?.let { entries = it.open_redirect }
     }
 
     LaunchedEffect(showManualAdd) {

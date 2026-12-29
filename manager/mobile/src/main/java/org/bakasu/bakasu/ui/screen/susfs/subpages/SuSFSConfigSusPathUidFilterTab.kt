@@ -39,7 +39,9 @@ fun SusPathUidFilterTab(
     var saving by remember { mutableStateOf(false) }
 
     RegisterSuSFSRefresh(onRegisterRefresh) { config, _ ->
-        if (!saving) {
+        if (config == null) {
+            configLoaded = false
+        } else if (!saving) {
             selected = config.sus_path_uid_filter
             configLoaded = true
         }

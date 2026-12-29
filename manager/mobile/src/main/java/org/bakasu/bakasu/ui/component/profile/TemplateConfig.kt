@@ -23,8 +23,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
+import org.bakasu.bakasu.Natives.Profile.RootProfileFlag
 import org.bakasu.bakasu.R
 import org.bakasu.bakasu.domain.model.AppProfile
+import org.bakasu.bakasu.toRawFlags
 import org.bakasu.bakasu.ui.component.NetworkRefreshContent
 import org.bakasu.bakasu.ui.component.settings.SettingsChooseWidget
 import org.bakasu.bakasu.ui.util.ActivityResumeEffect
@@ -118,6 +120,7 @@ fun TemplateConfig(
                 context = templateInfo.context,
                 rules = templateInfo.rules.joinToString("\n"),
                 namespace = templateInfo.namespace,
+                flags = templateInfo.flags.mapNotNull { RootProfileFlag.entries.getOrNull(it) }.toRawFlags(),
             ),
         )
     }

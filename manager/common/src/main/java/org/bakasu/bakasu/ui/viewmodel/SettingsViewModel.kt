@@ -201,8 +201,9 @@ class SettingsViewModel(
 
     fun loadFeatureSettings() {
         viewModelScope.launch {
-            val features = getKernelFeatureSettings()
+            // waits for a change under way, the values read before it would be old
             val platform = getPlatformFeatureStatus()
+            val features = getKernelFeatureSettings()
             // A forced feature value overrides the persisted configuration.
             val suCompatMode = if (platform.suStatus == "forced") {
                 if (features.suEnabled) 0 else 2
@@ -417,8 +418,11 @@ class SettingsViewModel(
     }
 
     fun handleAdbRootChange(checked: Boolean) {
-        mutableState.update { it.copy(isAdbRootEnabled = checked) }
-        updatePlatformAsync(PlatformSetting.AdbRoot(checked))
+        viewModelScope.launch {
+            updatePlatform(PlatformSetting.AdbRoot(checked))
+                .onSuccess { mutableState.update { it.copy(isAdbRootEnabled = checked) } }
+                .onFailure { mutableEvents.emit(SettingsUiEvent.Message(R.string.operation_failed)) }
+        }
     }
 
     fun handleShellSuAdbOnlyChange(checked: Boolean) {
@@ -438,9 +442,13 @@ class SettingsViewModel(
     fun handleSelinuxHideChange(checked: Boolean) {
         viewModelScope.launch {
             val status = setSelinuxHideEnabled(checked)
-            mutableState.update { it.copy(isSelinuxHideEnabled = checked) }
+            // a refused or unsaved change is not in the kernel
+            val enabled = getKernelFeatureSettings().selinuxHideEnabled
+            mutableState.update { it.copy(isSelinuxHideEnabled = enabled) }
             when (status) {
                 0 -> Unit
+
+                null -> mutableEvents.emit(SettingsUiEvent.Message(R.string.operation_failed))
 
                 -11 -> mutableEvents.emit(
                     SettingsUiEvent.Message(R.string.settings_selinux_hide_reboot_required),
