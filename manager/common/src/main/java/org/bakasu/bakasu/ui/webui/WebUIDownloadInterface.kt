@@ -65,6 +65,7 @@ class WebUIDownloadInterface(private val state: WebUIState) {
             currentWebView.context.startActivity(Intent(Intent.ACTION_VIEW, uri))
         }.onFailure { throwable ->
             Log.e(TAG, "Failed to open ${urlForLog(url)}", throwable)
+            postToast(currentWebView.context.getString(R.string.external_link_open_failed))
         }
     }
 

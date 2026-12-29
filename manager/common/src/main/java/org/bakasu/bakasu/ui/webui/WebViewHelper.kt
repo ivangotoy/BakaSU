@@ -22,6 +22,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -29,12 +30,16 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewModelScope
 import androidx.webkit.WebViewAssetLoader
 import java.io.ByteArrayInputStream
 import java.io.File
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.bakasu.bakasu.R
 import org.bakasu.bakasu.data.AppSettingsRepository
 import org.bakasu.bakasu.data.packageinfo.AppIconDataSource
@@ -42,7 +47,6 @@ import org.bakasu.bakasu.data.packageinfo.InstalledPackageRepository
 import org.bakasu.bakasu.data.webui.LocalWebUiBackend
 import org.bakasu.bakasu.data.webui.WebUiBackend
 import org.bakasu.bakasu.data.webui.WebUiRepository
-import org.bakasu.bakasu.ui.viewmodel.SuperUserUiAction
 import org.bakasu.bakasu.ui.viewmodel.SuperUserViewModel
 
 private const val INTERNAL_BLOB_DOWNLOAD_HOST = "blob-download.kernelsu.internal"
@@ -102,21 +106,29 @@ suspend fun prepareWebView(
         }
 
         if (packageRepository.packages.value.isEmpty()) {
-            superUserViewModel.dispatch(SuperUserUiAction.Refresh)
+            // the page may ask for the list as soon as it loads; the limit ends the wait, not the reading
+            val refresh = superUserViewModel.viewModelScope.launch { superUserViewModel.fetchAppList() }
+            withTimeoutOrNull(10.seconds) { refresh.join() }
         }
         withContext(Dispatchers.Main) {
             webUIState.moduleName = moduleInfo.name
             webUIState.modDir = "/data/adb/modules/$moduleId"
             val backend = LocalWebUiBackend(webUiRepository, packageRepository, appIconDataSource)
-            createWebView(
-                activity,
-                webUIState,
-                backend,
-                settingsRepository,
-                colorsCssProvider = colorsCssProvider,
-                webViewFactory = webViewFactory,
-                webviewInterface = LocalWebViewInterface(webUIState, backend, packageRepository),
-            )
+            try {
+                createWebView(
+                    activity,
+                    webUIState,
+                    backend,
+                    settingsRepository,
+                    colorsCssProvider = colorsCssProvider,
+                    webViewFactory = webViewFactory,
+                    webviewInterface = LocalWebViewInterface(webUIState, backend, packageRepository),
+                )
+            } catch (error: Exception) {
+                // Android System WebView is missing, disabled or being updated
+                Log.e(TAG, "WebView creation failed", error)
+                webUIState.uiEvent = WebUIEvent.Error(activity.getString(R.string.operation_failed))
+            }
         }
     }
 }
@@ -218,7 +230,10 @@ private class ModuleWebViewClient(
         if (!request.isForMainFrame) return restrictToModule
         if (request.url.scheme.equals("https", ignoreCase = true) || request.url.scheme.equals("http", ignoreCase = true)) {
             runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
-                .onFailure { Log.w(TAG, "Could not open external link", it) }
+                .onFailure {
+                    Log.w(TAG, "Could not open external link", it)
+                    Toast.makeText(activity, R.string.external_link_open_failed, Toast.LENGTH_SHORT).show()
+                }
         }
         return true
     }
