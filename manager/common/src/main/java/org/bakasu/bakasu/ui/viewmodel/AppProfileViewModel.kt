@@ -104,11 +104,13 @@ class AppProfileViewModel(
                             .getOrDefault(profile.umountModules),
                     )
                 }.onSuccess { (group, profile, defaultUmountModules) ->
+                    // Pending saves come from a page that has not shown what was read: rules it lacks were not cleared.
+                    while (pendingSaves > 0) saveMutex.withLock { }
                     // A save accepted since then is newer than what was read.
                     if (acceptedSaves == acceptedBefore) activeProfile = profile
                     mutableState.value = AppProfileUiState(
                         appGroup = group,
-                        profile = if (pendingSaves == 0) activeProfile else mutableState.value.profile,
+                        profile = activeProfile,
                         defaultUmountModules = defaultUmountModules,
                         isLoading = false,
                     )
