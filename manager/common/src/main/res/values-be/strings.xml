@@ -269,6 +269,7 @@
     <string name="slot_b">Слот B</string>
     <string name="horizon_copy_failed">Капіраванне не атрымалася</string>
     <string name="horizon_unknown_error">Невядомая памылка</string>
+    <string name="kernel_flash_running">Прашыўка ядра ўжо выконваецца. Дачакайцеся яе завяршэння.</string>
     <string name="flash_failed_message">Прашыўка завершана не паспяхова</string>
     <string name="Lkm_install_methods">Выпраўленне/ўстаноўка LKM</string>
     <string name="GKI_install_methods">Прашыўка AnyKernel3</string>

@@ -168,6 +168,7 @@
     <string name="select_slot_title">Chọn Slot Flash</string>
     <string name="horizon_copy_failed">Sao chép thất bại</string>
     <string name="horizon_unknown_error">Lỗi không xác định</string>
+    <string name="kernel_flash_running">Đang flash một kernel rồi. Hãy đợi đến khi hoàn tất.</string>
     <string name="flash_failed_message">Flash thất bại</string>
     <string name="Lkm_install_methods">LKM cài đặt</string>
     <string name="configuration">Cấu hình</string>

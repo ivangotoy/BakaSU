@@ -149,6 +149,7 @@
     <string name="select_slot_title">Sélection de l\'emplacement de flashage</string>
     <string name="horizon_copy_failed">Échec de la copie</string>
     <string name="horizon_unknown_error">Erreur inconnue</string>
+    <string name="kernel_flash_running">Un flashage de noyau est déjà en cours. Attendez qu\'il se termine.</string>
     <string name="flash_failed_message">Échec du flashage</string>
     <string name="Lkm_install_methods">Réparation/installation de LKM</string>
     <string name="GKI_install_methods">Flashage d\'un noyau AnyKernel3</string>

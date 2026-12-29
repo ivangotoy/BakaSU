@@ -268,6 +268,7 @@
     <string name="slot_b">Slot B</string>
     <string name="horizon_copy_failed">Copia fallita</string>
     <string name="horizon_unknown_error">Errore sconosciuto</string>
+    <string name="kernel_flash_running">È già in corso il flash di un kernel. Attendi che finisca.</string>
     <string name="flash_failed_message">Flash fallito</string>
     <string name="Lkm_install_methods">Riparazione LKM/installazione</string>
     <string name="GKI_install_methods">Flasha Anykernel3</string>

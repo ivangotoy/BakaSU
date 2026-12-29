@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.bakasu.bakasu.domain.model.FlashProgress
+import org.bakasu.bakasu.domain.model.KernelFlashSession
 import org.bakasu.bakasu.domain.usecase.GetAppPreferencesUseCase
 import org.bakasu.bakasu.domain.usecase.ObserveKernelFlashUseCase
 import org.bakasu.bakasu.domain.usecase.RebootUseCase
@@ -49,10 +50,15 @@ class KernelFlashViewModel(
     private val reboot: RebootUseCase,
 ) : ViewModel() {
     private val autoExit = MutableStateFlow(getPreferences().autoExitAfterFlash)
+
+    // this page was refused: the session belongs to the flash of another page
+    private val refusal = MutableStateFlow<String?>(null)
     val state: StateFlow<KernelFlashUiState> = combine(
         observeKernelFlash(),
         autoExit,
-    ) { session, shouldAutoExit ->
+        refusal,
+    ) { running, shouldAutoExit, refused ->
+        val session = refused?.let { KernelFlashSession(progress = FlashProgress(error = it)) } ?: running
         KernelFlashUiState(
             requestUri = session.requestUri,
             selectedSlot = session.selectedSlot,
@@ -67,7 +73,10 @@ class KernelFlashViewModel(
 
     fun dispatch(action: KernelFlashUiAction) {
         when (action) {
-            is KernelFlashUiAction.Start -> startKernelFlash(action.uri, action.selectedSlot, action.skipKsud, action.reattach)
+            // a refused page made again stays refused: a reattach would replace the other flash's session
+            is KernelFlashUiAction.Start -> if (refusal.value == null) {
+                refusal.value = startKernelFlash(action.uri, action.selectedSlot, action.skipKsud, action.reattach)
+            }
 
             KernelFlashUiAction.ConsumeAutoExit -> {
                 updatePreferences { it.copy(autoExitAfterFlash = false) }

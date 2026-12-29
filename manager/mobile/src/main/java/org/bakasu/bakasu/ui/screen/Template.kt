@@ -105,19 +105,31 @@ fun AppProfileTemplateScreen() {
         stringResource(R.string.app_profile_template_import_empty)
     val appProfileTemplateImportSuccess =
         stringResource(R.string.app_profile_template_import_success)
+    val appProfileTemplateImportPartial =
+        stringResource(R.string.susfs_entry_import_success)
+    val appProfileTemplateSyncIncomplete =
+        stringResource(R.string.repo_error_network)
     val appProfileTemplateExportEmpty =
         stringResource(R.string.app_profile_template_export_empty)
 
     LaunchedEffect(viewModel, clipboardManager) {
         viewModel.events.collect { event ->
             when (event) {
-                TemplateUiEvent.ImportCompleted -> {
+                is TemplateUiEvent.ImportCompleted -> {
                     Toast.makeText(
                         context,
-                        appProfileTemplateImportSuccess,
+                        if (event.failed == 0) appProfileTemplateImportSuccess else appProfileTemplateImportPartial.format(event.saved, event.failed),
                         Toast.LENGTH_SHORT,
                     ).show()
                     viewModel.dispatch(TemplateUiAction.Refresh())
+                }
+
+                TemplateUiEvent.SyncIncomplete -> {
+                    Toast.makeText(
+                        context,
+                        appProfileTemplateSyncIncomplete,
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 }
 
                 is TemplateUiEvent.Exported -> {
