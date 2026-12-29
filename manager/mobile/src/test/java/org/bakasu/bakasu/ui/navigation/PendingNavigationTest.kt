@@ -43,6 +43,20 @@ class PendingNavigationTest {
         assertEquals(1, pending.drain(listOf(Route.Main)).size)
     }
 
+    // downloads that complete while no container drains: each one opens, in the order they completed
+    @Test
+    fun differentRoutesKeepTheirOrder() {
+        val pending = PendingNavigation()
+        val routes = listOf(
+            Route.Flash.moduleUpdate(zip),
+            Route.ScriptRun("content://example.com/script.sh"),
+            Route.Flash.modules(listOf("content://example.com/other.zip")),
+        )
+        routes.forEach(pending::post)
+
+        assertEquals(routes, pending.drain(listOf(Route.Main)))
+    }
+
     // nothing drains while no activity exists: the pending routes stay bounded
     @Test
     fun undrainedRoutesAreBounded() {
