@@ -41,7 +41,7 @@ fun AppProfileConfig(
     LaunchedEffect(profile.rules) {
         // Rules first read after the page opened were not cleared here: saving the draft would erase them.
         if (shownRules.isEmpty() && draft.rules.isEmpty()) draft = draft.copy(rules = profile.rules)
-        shownRules = profile.rules
+        if (profile.rules.isNotEmpty()) shownRules = profile.rules
     }
     val updateDraft: (AppProfile) -> Unit = { draft = it }
     val rulesChanged = draft.rules != profile.rules

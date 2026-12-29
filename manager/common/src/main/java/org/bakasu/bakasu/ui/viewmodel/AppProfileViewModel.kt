@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -105,7 +106,7 @@ class AppProfileViewModel(
                     )
                 }.onSuccess { (group, profile, defaultUmountModules) ->
                     // Pending saves come from a page that has not shown what was read: rules it lacks were not cleared.
-                    while (pendingSaves > 0) saveMutex.withLock { }
+                    while (isActive && pendingSaves > 0) saveMutex.withLock { }
                     // A save accepted since then is newer than what was read.
                     if (acceptedSaves == acceptedBefore) activeProfile = profile
                     mutableState.value = AppProfileUiState(
