@@ -18,6 +18,7 @@ mod android {
     pub const LOG_DIR: &str = concatcp!(WORKING_DIR, "log/");
     pub const SULOGD_LOCK_PATH: &str = concatcp!(WORKING_DIR, "sulogd.lock");
     pub const MODULE_INSTALL_LOCK_PATH: &str = concatcp!(WORKING_DIR, ".module_install.lock");
+    pub const ANYKERNEL3_LOCK_PATH: &str = concatcp!(WORKING_DIR, ".anykernel3.lock");
     pub const PREINIT_LOCK_PATH: &str = concatcp!(WORKING_DIR, ".preinit.lock");
 
     pub const PROFILE_DIR: &str = concatcp!(WORKING_DIR, "profile/");
