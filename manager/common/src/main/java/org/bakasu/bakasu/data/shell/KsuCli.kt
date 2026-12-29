@@ -208,15 +208,16 @@ class KsuCliRepository(context: Context) {
         valueLine.substringAfter("Value:").trim().toLongOrNull()
     }
 
-    // `feature save` stores the live value of every feature: one change at a time, and none stops half-way
+    // one change at a time, and none stops half-way
     suspend fun <T> changeFeature(block: suspend () -> T): T = featureLock.withLock {
         withContext(NonCancellable + Dispatchers.IO) { block() }
     }
 
-    // within changeFeature: a value that was not saved must not stay live, the next save would store it
-    suspend fun saveFeature(feature: String, set: (Boolean) -> Unit): Boolean {
-        if (execKsud("feature save", true)) return true
-        set(getFeaturePersistValue(feature) == 1L)
+    // within changeFeature: saves this feature only, su may be off just until the reboot.
+    // A value that was not saved must not stay live: back to the old one, or to the saved one
+    suspend fun saveFeature(feature: String, old: Boolean? = null, set: (Boolean) -> Unit): Boolean {
+        if (execKsud("feature save $feature", true)) return true
+        set(old ?: (getFeaturePersistValue(feature) == 1L))
         return false
     }
 

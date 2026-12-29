@@ -74,21 +74,22 @@ class KernelRepository(
         )
     }
 
-    suspend fun setSuEnabled(enabled: Boolean): Boolean = saveFeature {
-        Natives.setSuEnabled(enabled)
+    suspend fun setSuEnabled(enabled: Boolean, save: Boolean = true): Boolean = if (save) {
+        saveFeature("su_compat", enabled, Natives::isSuEnabled, Natives::setSuEnabled)
+    } else {
+        ksuCliRepository.changeFeature { Natives.setSuEnabled(enabled) }
     }
 
-    suspend fun setKernelUmountEnabled(enabled: Boolean): Boolean = saveFeature {
-        Natives.setKernelUmountEnabled(enabled)
+    suspend fun setKernelUmountEnabled(enabled: Boolean): Boolean =
+        saveFeature("kernel_umount", enabled, Natives::isKernelUmountEnabled, Natives::setKernelUmountEnabled)
+
+    // the page shows the saved value of this one: a failed save goes back to it
+    suspend fun setShellSuAdbOnlyEnabled(enabled: Boolean): Boolean = saveFeature("shell_su_adb_only", enabled, { null }) {
+        ksuCliRepository.execKsud("feature set shell_su_adb_only ${if (it) 1 else 0}", true)
     }
 
-    suspend fun setShellSuAdbOnlyEnabled(enabled: Boolean): Boolean = saveFeature {
-        ksuCliRepository.execKsud("feature set shell_su_adb_only ${if (enabled) 1 else 0}", true)
-    }
-
-    suspend fun setSuLogEnabled(enabled: Boolean): Boolean = saveFeature {
-        Natives.setSuLogEnabled(enabled)
-    }
+    suspend fun setSuLogEnabled(enabled: Boolean): Boolean =
+        saveFeature("sulog", enabled, Natives::isSuLogEnabled, Natives::setSuLogEnabled)
 
     // null: the change was not saved and is taken back
     suspend fun setSelinuxHideEnabled(enabled: Boolean): Int? = ksuCliRepository.changeFeature {
@@ -101,8 +102,14 @@ class KernelRepository(
 
     fun isLateLoadMode(): Boolean = runCatching { Natives.isLateLoadMode }.getOrDefault(false)
 
-    // a change that is not saved is gone after a reboot: report it as failed
-    private suspend fun saveFeature(block: () -> Boolean): Boolean = ksuCliRepository.changeFeature {
-        block() && ksuCliRepository.execKsud("feature save", true)
+    // a change that is not saved is gone after a reboot: take it back and report it as failed
+    private suspend fun saveFeature(
+        feature: String,
+        enabled: Boolean,
+        isEnabled: () -> Boolean?,
+        set: (Boolean) -> Boolean,
+    ): Boolean = ksuCliRepository.changeFeature {
+        val old = isEnabled()
+        set(enabled) && ksuCliRepository.saveFeature(feature, old) { set(it) }
     }
 }

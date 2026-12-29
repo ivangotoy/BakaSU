@@ -343,7 +343,8 @@ pub fn load_config_and_apply() -> Result<()> {
     Ok(())
 }
 
-pub fn save_config() -> Result<()> {
+pub fn save_config(only: Option<&str>) -> Result<()> {
+    let only = only.map(parse_feature_id).transpose()?;
     // Keep persisted values of forced features, they are in effect again once
     // the boot config no longer forces them.
     let mut features = load_binary_config().unwrap_or_default();
@@ -359,7 +360,7 @@ pub fn save_config() -> Result<()> {
 
     for feature_id in &FeatureId::ALL {
         let id = *feature_id as u32;
-        if managed.contains(&id) {
+        if managed.contains(&id) || only.is_some_and(|only| only as u32 != id) {
             continue;
         }
         if let Ok(state) = ksucalls::get_feature(id)

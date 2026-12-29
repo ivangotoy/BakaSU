@@ -393,13 +393,15 @@ class SettingsViewModel(
         viewModelScope.launch {
             val changed = when (index) {
                 0 -> setSuEnabled(true)
-                1 -> setSuEnabled(true) && setSuEnabled(false)
+                1 -> setSuEnabled(true) && setSuEnabled(false, save = false)
                 2 -> setSuEnabled(false)
                 else -> false
             }
             if (changed) {
                 updatePlatform(PlatformSetting.SuCompatMode(if (index == 2) 2 else 0))
                 mutableState.update { it.copy(suCompatMode = index) }
+            } else {
+                mutableEvents.emit(SettingsUiEvent.Message(R.string.operation_failed))
             }
         }
     }
@@ -408,6 +410,8 @@ class SettingsViewModel(
         viewModelScope.launch {
             if (setKernelUmountEnabled(checked)) {
                 mutableState.update { it.copy(isKernelUmountEnabled = checked) }
+            } else {
+                mutableEvents.emit(SettingsUiEvent.Message(R.string.operation_failed))
             }
         }
     }
@@ -429,13 +433,19 @@ class SettingsViewModel(
         viewModelScope.launch {
             if (setShellSuAdbOnlyEnabled(checked)) {
                 mutableState.update { it.copy(isShellSuAdbOnlyEnabled = checked) }
+            } else {
+                mutableEvents.emit(SettingsUiEvent.Message(R.string.operation_failed))
             }
         }
     }
 
     fun handleSuLogChange(checked: Boolean) {
         viewModelScope.launch {
-            if (setSuLogEnabled(checked)) mutableState.update { it.copy(isSuLogEnabled = checked) }
+            if (setSuLogEnabled(checked)) {
+                mutableState.update { it.copy(isSuLogEnabled = checked) }
+            } else {
+                mutableEvents.emit(SettingsUiEvent.Message(R.string.operation_failed))
+            }
         }
     }
 
@@ -465,6 +475,8 @@ class SettingsViewModel(
         viewModelScope.launch {
             if (setDefaultUmountModules(checked)) {
                 mutableState.update { it.copy(defaultUmountModules = checked) }
+            } else {
+                mutableEvents.emit(SettingsUiEvent.Message(R.string.operation_failed))
             }
         }
     }
