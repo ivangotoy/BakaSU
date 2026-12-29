@@ -70,6 +70,11 @@ class AppProfileViewModel(
     private var validationJob: Job? = null
     private val saveMutex = Mutex()
 
+    // The profile last loaded or saved; the page is ahead of it while saves are pending.
+    private var activeProfile: AppProfile? = null
+    private var pendingSaves = 0
+    private var acceptedSaves = 0
+
     init {
         dispatch(AppProfileUiAction.Load)
     }
@@ -77,6 +82,7 @@ class AppProfileViewModel(
     fun dispatch(action: AppProfileUiAction) {
         when (action) {
             AppProfileUiAction.Load -> viewModelScope.launch {
+                val acceptedBefore = acceptedSaves
                 mutableState.update { it.copy(isLoading = true) }
                 runCatching {
                     val profile = getProfile(packageName, uid)
@@ -98,9 +104,11 @@ class AppProfileViewModel(
                             .getOrDefault(profile.umountModules),
                     )
                 }.onSuccess { (group, profile, defaultUmountModules) ->
+                    // A save accepted since then is newer than what was read.
+                    if (acceptedSaves == acceptedBefore) activeProfile = profile
                     mutableState.value = AppProfileUiState(
                         appGroup = group,
-                        profile = profile,
+                        profile = if (pendingSaves == 0) activeProfile else mutableState.value.profile,
                         defaultUmountModules = defaultUmountModules,
                         isLoading = false,
                     )
@@ -111,7 +119,6 @@ class AppProfileViewModel(
             }
 
             is AppProfileUiAction.Save -> {
-                val previous = mutableState.value.profile
                 val isSpecial = uid == WEBVIEW_ZYGOTE_UID
                 val profileToSave = if (isSpecial) {
                     action.profile.copy(allowSu = false)
@@ -119,15 +126,20 @@ class AppProfileViewModel(
                     action.profile
                 }
                 mutableState.update { it.copy(profile = profileToSave) }
+                pendingSaves++
                 viewModelScope.launch {
                     saveMutex.withLock {
                         if (!isSpecial) {
                             val sepolicyKey = profileToSave.rootTemplate ?: profileToSave.name
+                            // Empty rules are written only over known ones: they may just not have been read.
+                            val hadRules = activeProfile?.let {
+                                it.rules.isNotEmpty() && (it.rootTemplate ?: it.name) == sepolicyKey
+                            } == true
                             if (profileToSave.allowSu && !profileToSave.rootUseDefault &&
-                                profileToSave.rules.isNotEmpty() &&
+                                (profileToSave.rules.isNotEmpty() || hadRules) &&
                                 !setSepolicy(sepolicyKey, profileToSave.rules)
                             ) {
-                                rollbackIfCurrent(profileToSave, previous)
+                                rollbackIfLast()
                                 mutableEvents.emit(AppProfileUiEvent.SepolicyUpdateFailed)
                                 return@withLock
                             }
@@ -135,14 +147,17 @@ class AppProfileViewModel(
                         runCatching { setProfile(profileToSave) }
                             .onSuccess { saved ->
                                 if (saved) {
+                                    pendingSaves--
+                                    acceptedSaves++
+                                    activeProfile = profileToSave
                                     mutableEvents.tryEmit(AppProfileUiEvent.Saved)
                                 } else {
-                                    rollbackIfCurrent(profileToSave, previous)
+                                    rollbackIfLast()
                                     mutableEvents.tryEmit(AppProfileUiEvent.Error())
                                 }
                             }
                             .onFailure {
-                                rollbackIfCurrent(profileToSave, previous)
+                                rollbackIfLast()
                                 mutableEvents.tryEmit(AppProfileUiEvent.Error(it))
                             }
                     }
@@ -170,9 +185,8 @@ class AppProfileViewModel(
         }
     }
 
-    private fun rollbackIfCurrent(failed: AppProfile, previous: AppProfile?) {
-        mutableState.update { current ->
-            if (current.profile == failed) current.copy(profile = previous) else current
-        }
+    private fun rollbackIfLast() {
+        pendingSaves--
+        if (pendingSaves == 0) mutableState.update { it.copy(profile = activeProfile) }
     }
 }
