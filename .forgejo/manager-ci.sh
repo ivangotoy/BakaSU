@@ -497,8 +497,9 @@ git show "$BASE_SHA:.forgejo/apk-cert.py" > "$AUTH_DIR/apk-cert.py"
 CERT_SIZE="" CERT_SHA=""
 read -r CERT_SIZE CERT_SHA < <(python3 -I "$AUTH_DIR/apk-cert.py" "$APK_SRC") || :
 [[ "$CERT_SHA" =~ ^[0-9a-f]{64}$ ]] || die "cannot read the APK signing certificate"
-# kernel/manager/apk_sign.c rejects a signing certificate larger than CERT_MAX_LENGTH (1024)
-[ "$CERT_SIZE" -le 1024 ] || die "signing certificate is $CERT_SIZE bytes; the kernel accepts at most 1024"
+# modules of earlier releases reject a signing certificate larger than 1024 bytes, and a new
+# manager has to work with them
+[ "$CERT_SIZE" -le 1024 ] || die "signing certificate is $CERT_SIZE bytes; in earlier releases the kernel accepts at most 1024"
 # every embedded kernelsu.ko accepts MANAGER_CERT_* (lkm_build); another fork key would be refused
 [ "$CERT_SIZE $CERT_SHA" = "$MANAGER_CERT_SIZE $MANAGER_CERT_SHA256" ] \
     || die "signing certificate (size $CERT_SIZE sha256 $CERT_SHA) is not the one the embedded kernelsu.ko accept (MANAGER_CERT_SIZE $MANAGER_CERT_SIZE, MANAGER_CERT_SHA256 $MANAGER_CERT_SHA256)"

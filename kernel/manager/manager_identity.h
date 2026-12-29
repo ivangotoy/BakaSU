@@ -62,11 +62,7 @@ static inline void ksu_revalidate_last_manager(void)
 #define KSU_INVALID_APPID -1
 extern u16 ksu_last_manager_appid;
 
-static inline void ksu_mark_manager(u32 uid)
-{
-    WRITE_ONCE(ksu_last_manager_appid, uid % PER_USER_RANGE);
-}
-
+extern void ksu_mark_manager(u32 uid);
 extern bool is_manager(void);
 bool ksu_is_manager_appid(u16 appid);
 extern bool ksu_is_manager_uid(u32 uid);

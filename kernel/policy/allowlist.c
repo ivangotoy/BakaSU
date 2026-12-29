@@ -417,6 +417,9 @@ int ksu_get_uid_policy_snapshot(struct ksu_get_uid_policy_snapshot_cmd *cmd, str
     cmd->count = count;
 #ifndef CONFIG_KSU_DISABLE_MANAGER
     cmd->manager_appid = READ_ONCE(ksu_last_manager_appid);
+    // "none" is a u16 there, but all 32 bits here
+    if (cmd->manager_appid == (u16)KSU_INVALID_APPID)
+        cmd->manager_appid = KSU_INVALID_APPID;
 #else
     cmd->manager_appid = 0;
 #endif
