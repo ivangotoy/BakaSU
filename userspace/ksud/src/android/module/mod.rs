@@ -848,7 +848,7 @@ fn install_module_to_system(zip: &str) -> Result<String> {
         {
             let existing_id = read_module_prop(&existing_path)
                 .ok()
-                .and_then(|m| m.get("id").cloned())
+                .and_then(|m| m.get("id").map(|id| id.trim().to_string()))
                 .unwrap_or_else(|| "unknown".to_string());
 
             if existing_id != module_id {
@@ -919,6 +919,8 @@ fn install_module_to_system(zip: &str) -> Result<String> {
     println!("- Running module installer");
     exec_install_script(zip, is_metamodule, module_id)
         .inspect_err(|_| discard_staged_install(&updated_dir, module_id, &live, &earlier))?;
+    // every filesystem: a metamodule may have put module files into an image of its own
+    rustix::fs::sync();
 
     if let Some(request) = hot_install::take_request(&updated_dir)
         && hot_install::apply(module_id, is_metamodule, &request)

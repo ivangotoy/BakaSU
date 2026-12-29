@@ -96,6 +96,10 @@ impl SetAside {
         if let Some(parent) = saved.parent() {
             fs::create_dir_all(parent)?;
         }
+        // without a trace: the rest of a dropped staging, which a new trace would bring back
+        if !trace.exists() && saved.exists() {
+            fs::remove_dir_all(saved)?;
+        }
         // a trace that is already there was left by a killed install
         let (lock, killed) = match lock_trace(&trace, true) {
             Ok(Trace::Locked(lock)) => (lock, false),
@@ -113,9 +117,6 @@ impl SetAside {
             undo_killed(staged, saved)?;
         }
         let set_aside = || -> io::Result<Option<PathBuf>> {
-            if saved.exists() {
-                fs::remove_dir_all(saved)?;
-            }
             if !staged.is_dir() {
                 return Ok(None);
             }
@@ -151,12 +152,16 @@ impl SetAside {
         restored
     }
 
-    /// The new install succeeded: the earlier staged install is dropped.
+    /// The new install succeeded: the earlier staged install is dropped. The trace goes first and
+    /// for good: with it, a cut from here on would undo the complete new install.
     pub fn discard(&self) {
+        let _ = fs::remove_file(&self.trace);
+        if let Some(parent) = self.trace.parent() {
+            let _ = File::open(parent).and_then(|dir| dir.sync_all());
+        }
         if let Some(saved) = &self.saved {
             let _ = fs::remove_dir_all(saved);
         }
-        let _ = fs::remove_file(&self.trace);
     }
 }
 
@@ -224,7 +229,7 @@ mod tests {
     use super::{
         KilledInstall, SetAside, is_unfinished, undo_killed_install, undo_killed_installs,
     };
-    use std::fs;
+    use std::{fs, path::Path};
 
     #[test]
     fn failed_install_gets_the_earlier_staging_back() {
@@ -482,5 +487,89 @@ mod tests {
 
         SetAside::take(&staged, &saved).unwrap().discard();
         assert!(!is_unfinished(&saved));
+    }
+
+    // what is left of a dropped earlier staging, without a trace, is no killed install's: the
+    // complete staging next to it stays, also when the next install of the module fails
+    #[test]
+    fn leftover_of_a_dropped_staging_never_comes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let update = dir.path().join("modules_update");
+        let saved_dir = dir.path().join("ksu/.staged_update");
+        let prop = || fs::read_to_string(update.join("m/module.prop")).unwrap();
+        fs::create_dir_all(update.join("m")).unwrap();
+        fs::write(update.join("m/module.prop"), "version=v3").unwrap();
+        fs::create_dir_all(saved_dir.join("m")).unwrap();
+        fs::write(saved_dir.join("m/service.sh"), "# v2").unwrap();
+
+        let undone = undo_killed_installs(&update, &saved_dir);
+        assert!(undone.is_empty(), "{undone:?}");
+        assert_eq!(prop(), "version=v3");
+
+        let next = SetAside::take(&update.join("m"), &saved_dir.join("m")).unwrap();
+        fs::create_dir_all(update.join("m")).unwrap();
+        fs::write(update.join("m/module.prop"), "version=v4 partial").unwrap();
+        assert!(next.restore());
+        assert_eq!(prop(), "version=v3");
+        assert!(!update.join("m/service.sh").exists());
+    }
+
+    // an install that is complete and is killed while it drops the earlier staging: the next boot
+    // keeps the complete staging. The test runs itself as that install and kills it when the
+    // first file of the earlier staging is gone; one that ends before the kill must pass as well
+    #[test]
+    fn install_killed_while_it_drops_the_earlier_staging_stays_complete() {
+        const CHILD: &str = "KSUD_TEST_DROP_EARLIER_STAGING";
+        const NAME: &str = "install_killed_while_it_drops_the_earlier_staging_stays_complete";
+        let paths = |dir: &Path| (dir.join("modules_update"), dir.join("ksu/.staged_update"));
+
+        if let Some(dir) = std::env::var_os(CHILD) {
+            let (update, saved_dir) = paths(Path::new(&dir));
+            let install = SetAside::take(&update.join("m"), &saved_dir.join("m")).unwrap();
+            fs::create_dir_all(update.join("m")).unwrap();
+            fs::write(update.join("m/module.prop"), "version=v3").unwrap();
+            install.discard();
+            return;
+        }
+
+        for _ in 0..5 {
+            let dir = tempfile::tempdir().unwrap();
+            let (update, saved_dir) = paths(dir.path());
+            fs::create_dir_all(update.join("m/system")).unwrap();
+            for i in 0..3000 {
+                fs::write(update.join(format!("m/system/{i}")), "").unwrap();
+            }
+            // deleted in the order in which they are listed
+            let first = fs::read_dir(update.join("m/system")).unwrap().next();
+            let first = saved_dir
+                .join("m/system")
+                .join(first.unwrap().unwrap().file_name());
+
+            let mut install = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([NAME, "--test-threads=1"])
+                .env(CHILD, dir.path())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let mut set_aside = false;
+            while install.try_wait().unwrap().is_none() {
+                let there = first.exists();
+                if set_aside && !there {
+                    let _ = install.kill();
+                    break;
+                }
+                set_aside |= there;
+            }
+            install.wait().unwrap();
+
+            let undone = undo_killed_installs(&update, &saved_dir);
+            assert_eq!(
+                fs::read_to_string(update.join("m/module.prop"))
+                    .ok()
+                    .as_deref(),
+                Some("version=v3"),
+                "{undone:?}"
+            );
+        }
     }
 }
