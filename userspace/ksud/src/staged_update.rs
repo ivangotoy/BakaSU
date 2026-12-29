@@ -183,7 +183,8 @@ pub enum KilledInstall {
 }
 
 /// Before staged updates are applied (`update_dir`/<id>): every install that set its earlier
-/// staging aside in `saved_dir` and was killed before it finished is undone.
+/// staging aside in `saved_dir` and was killed before it finished is undone. A set-aside staging
+/// without a trace is the rest of one that a finished install was dropping: it goes too.
 pub fn undo_killed_installs(update_dir: &Path, saved_dir: &Path) -> Vec<(String, KilledInstall)> {
     let Ok(entries) = fs::read_dir(saved_dir) else {
         return Vec::new();
@@ -191,6 +192,11 @@ pub fn undo_killed_installs(update_dir: &Path, saved_dir: &Path) -> Vec<(String,
     let mut out = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name();
+        let saved = entry.path();
+        if saved.is_dir() && !is_unfinished(&saved) {
+            let _ = fs::remove_dir_all(&saved);
+            continue;
+        }
         let Some(id) = name
             .to_str()
             .and_then(|n| n.strip_prefix('.'))
@@ -505,7 +511,10 @@ mod tests {
         let undone = undo_killed_installs(&update, &saved_dir);
         assert!(undone.is_empty(), "{undone:?}");
         assert_eq!(prop(), "version=v3");
+        assert!(!saved_dir.join("m").exists());
 
+        fs::create_dir_all(saved_dir.join("m")).unwrap();
+        fs::write(saved_dir.join("m/service.sh"), "# v2").unwrap();
         let next = SetAside::take(&update.join("m"), &saved_dir.join("m")).unwrap();
         fs::create_dir_all(update.join("m")).unwrap();
         fs::write(update.join("m/module.prop"), "version=v4 partial").unwrap();
