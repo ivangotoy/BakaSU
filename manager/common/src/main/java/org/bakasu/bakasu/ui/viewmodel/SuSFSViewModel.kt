@@ -10,11 +10,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.bakasu.bakasu.domain.model.OpenRedirectItem
 import org.bakasu.bakasu.domain.model.SuSFSConfig
 import org.bakasu.bakasu.domain.model.SuSFSSlotInfo
 import org.bakasu.bakasu.domain.model.SuSFSStatusInfo
 import org.bakasu.bakasu.domain.model.SuSFSUidFilterApp
+import org.bakasu.bakasu.domain.model.SusKstatItem
 import org.bakasu.bakasu.domain.model.SusKstatStatically
+import org.bakasu.bakasu.domain.model.SusKstatType
+import org.bakasu.bakasu.domain.model.SusPathItem
 import org.bakasu.bakasu.domain.model.UidScheme
 import org.bakasu.bakasu.domain.model.UnameConfig
 import org.bakasu.bakasu.domain.usecase.SuSFSConfigUseCase
@@ -173,33 +177,46 @@ class SuSFSViewModel(
                     } else {
                         configUseCase.addSusPath(action.path)
                     }
+                }.ifSaved { config ->
+                    val others = config.sus_path.filterNot { it.path == action.path }
+                    config.copy(sus_path = others.toSet() + SusPathItem(action.path, action.loop))
                 }
             }
 
             is SuSFSUiAction.RemoveSusPath -> viewModelScope.launch {
                 executeBoolean(action.reply) { configUseCase.removeSusPath(action.path) }
+                    .ifSaved { config ->
+                        config.copy(sus_path = config.sus_path.filterNot { it.path == action.path }.toSet())
+                    }
             }
 
             is SuSFSUiAction.AddSusKstat -> viewModelScope.launch {
+                val values = action.values ?: SusKstatStatically(
+                    null, null, null, null, null, null,
+                    null, null, null, null, null, null,
+                )
                 executeBoolean(action.reply) {
                     when (action.type) {
                         SusKstatOperation.Normal -> configUseCase.addSusKstat(action.path)
-
                         SusKstatOperation.FullClone -> configUseCase.addSusKstatFullClone(action.path)
-
-                        SusKstatOperation.Statically -> configUseCase.addSusKstatStatically(
-                            action.path,
-                            action.values ?: SusKstatStatically(
-                                null, null, null, null, null, null,
-                                null, null, null, null, null, null,
-                            ),
-                        )
+                        SusKstatOperation.Statically -> configUseCase.addSusKstatStatically(action.path, values)
                     }
+                }.ifSaved { config ->
+                    val others = config.sus_kstat.filterNot { it.path == action.path }
+                    val added = SusKstatItem(
+                        path = action.path,
+                        spoof_type = SusKstatType.valueOf(action.type.name),
+                        statically = values.takeIf { action.type == SusKstatOperation.Statically },
+                    )
+                    config.copy(sus_kstat = others.toSet() + added)
                 }
             }
 
             is SuSFSUiAction.RemoveSusKstat -> viewModelScope.launch {
                 executeBoolean(action.reply) { configUseCase.removeSusKstat(action.path) }
+                    .ifSaved { config ->
+                        config.copy(sus_kstat = config.sus_kstat.filterNot { it.path == action.path }.toSet())
+                    }
             }
 
             is SuSFSUiAction.SetUname -> viewModelScope.launch {
@@ -217,20 +234,23 @@ class SuSFSViewModel(
 
             is SuSFSUiAction.EnableLog -> viewModelScope.launch {
                 executeBoolean(action.reply) { configUseCase.enableLog(action.enabled) }
+                    .ifSaved { it.copy(logging = action.enabled) }
             }
 
             is SuSFSUiAction.HideSusMnts -> viewModelScope.launch {
                 executeBoolean(action.reply) {
                     configUseCase.hideSusMntsForNonSuProcs(action.enabled)
-                }
+                }.ifSaved { it.copy(hide_sus_mnts_for_non_su_procs = action.enabled) }
             }
 
             is SuSFSUiAction.EnableAvcLogSpoofing -> viewModelScope.launch {
                 executeBoolean(action.reply) { configUseCase.enableAvcLogSpoofing(action.enabled) }
+                    .ifSaved { it.copy(avc_log_spoofing = action.enabled) }
             }
 
             is SuSFSUiAction.SetCmdlineOrBootconfig -> viewModelScope.launch {
                 executeBoolean(action.reply) { configUseCase.setCmdlineOrBootconfig(action.path) }
+                    .ifSaved { it.copy(cmdline_or_bootconfig = action.path) }
             }
 
             is SuSFSUiAction.AddOpenRedirect -> viewModelScope.launch {
@@ -240,19 +260,29 @@ class SuSFSViewModel(
                         action.redirectedPath,
                         action.uidScheme,
                     )
+                }.ifSaved { config ->
+                    val others = config.open_redirect.filterNot { it.target_path == action.targetPath }
+                    val added = OpenRedirectItem(action.targetPath, action.redirectedPath, action.uidScheme)
+                    config.copy(open_redirect = others.toSet() + added)
                 }
             }
 
             is SuSFSUiAction.RemoveOpenRedirect -> viewModelScope.launch {
                 executeBoolean(action.reply) { configUseCase.removeOpenRedirect(action.targetPath) }
+                    .ifSaved { config ->
+                        val left = config.open_redirect.filterNot { it.target_path == action.targetPath }
+                        config.copy(open_redirect = left.toSet())
+                    }
             }
 
             is SuSFSUiAction.AddSusMap -> viewModelScope.launch {
                 executeBoolean(action.reply) { configUseCase.addSusMap(action.path) }
+                    .ifSaved { it.copy(sus_map = it.sus_map + action.path) }
             }
 
             is SuSFSUiAction.RemoveSusMap -> viewModelScope.launch {
                 executeBoolean(action.reply) { configUseCase.removeSusMap(action.path) }
+                    .ifSaved { it.copy(sus_map = it.sus_map - action.path) }
             }
 
             SuSFSUiAction.LoadUidFilterApps -> viewModelScope.launch {
@@ -366,11 +396,14 @@ suspend fun awaitSuSFSBoolean(
 ): Boolean = (awaitSuSFSCommand(viewModel, action) as? SuSFSCommandResult.BooleanValue)
     ?.value == true
 
+// after a failed read the last known config, with the changes saved since; null when nothing is known
 suspend fun awaitSuSFSConfig(
     viewModel: SuSFSViewModel,
     action: (SuSFSCommandReply) -> SuSFSUiAction,
-): SuSFSConfig? = (awaitSuSFSCommand(viewModel, action) as? SuSFSCommandResult.ConfigValue)
-    ?.value
+): SuSFSConfig? {
+    awaitSuSFSCommand(viewModel, action)
+    return viewModel.state.value.config
+}
 
 suspend fun awaitSuSFSStatusInfo(
     viewModel: SuSFSViewModel,

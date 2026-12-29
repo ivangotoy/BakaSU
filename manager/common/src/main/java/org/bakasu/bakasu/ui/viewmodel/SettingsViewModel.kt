@@ -201,8 +201,9 @@ class SettingsViewModel(
 
     fun loadFeatureSettings() {
         viewModelScope.launch {
-            val features = getKernelFeatureSettings()
+            // waits for a change under way, the values read before it would be old
             val platform = getPlatformFeatureStatus()
+            val features = getKernelFeatureSettings()
             // A forced feature value overrides the persisted configuration.
             val suCompatMode = if (platform.suStatus == "forced") {
                 if (features.suEnabled) 0 else 2

@@ -14,7 +14,7 @@ import org.bakasu.bakasu.ui.viewmodel.SuSFSUiAction
 import org.bakasu.bakasu.ui.viewmodel.SuSFSViewModel
 import org.bakasu.bakasu.ui.viewmodel.awaitSuSFSConfig
 
-// the config is null when it could not be read
+// the config is null when it is not known: never read, or replaced and not read since
 internal typealias SuSFSRefreshCallback = suspend (SuSFSConfig?, Boolean) -> Unit
 internal typealias SuSFSRefreshRegistrar = (SuSFSRefreshCallback) -> (() -> Unit)
 
@@ -64,7 +64,8 @@ internal class SuSFSRefreshCoordinator(
             initialized = true
             callbacksToRefresh.forEach { callback ->
                 if (callback in callbacks) {
-                    callback(config, forceRefresh)
+                    // a callback before this one can take long enough for another change
+                    callback(configHelper.state.value.config, forceRefresh)
                 }
             }
         }

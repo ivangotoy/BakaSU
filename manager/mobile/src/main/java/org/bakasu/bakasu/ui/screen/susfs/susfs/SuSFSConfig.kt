@@ -106,13 +106,14 @@ fun SuSFSConfigScreen() {
     }
 
     fun requestRefresh() {
-        if (isRefreshing) return
         isRefreshing = true
         coroutineScope.launch {
             try {
                 refreshCoordinator.refresh(forceRefresh = true) { config ->
                     configEnabled = config.enabled
                 }
+                // a restored config that could not be read is not known
+                configEnabled = configHelper.state.value.config?.enabled
             } finally {
                 isRefreshing = false
             }
