@@ -53,23 +53,20 @@ class SuSFSConfigHelper(
         val result = executeSusfsCommand("config list_all")
         if (!result.success || result.stdout.isBlank()) {
             Log.e(TAG, "Failed to list SUSFS config: ${result.stderr}")
-            return@withContext SuSFSConfig.createDefault().also { cachedConfig = it }
+            // defaults here would be shown as the saved config, and the next app filter change would save them
+            error(result.stderr)
         }
 
         try {
             val config = gson.fromJson(result.stdout, SuSFSConfig::class.java)
-            if (config.version != CURRENT_VERSION) {
-                Log.e(
-                    TAG,
-                    "Incompatible SUSFS config version: ${config.version}, expected: $CURRENT_VERSION",
-                )
-                return@withContext SuSFSConfig.createDefault().also { cachedConfig = it }
+            check(config.version == CURRENT_VERSION) {
+                "Incompatible SUSFS config version: ${config.version}, expected: $CURRENT_VERSION"
             }
 
             config.also { cachedConfig = it }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to parse SUSFS config", e)
-            SuSFSConfig.createDefault().also { cachedConfig = it }
+            throw e
         }
     }
 
@@ -100,7 +97,7 @@ class SuSFSConfigHelper(
                 )
             }
 
-            cachedStatusInfo = statusInfo
+            if (statusInfo.version.isNotEmpty()) cachedStatusInfo = statusInfo
             statusInfo
         }
     }
@@ -298,7 +295,8 @@ class SuSFSConfigHelper(
                 return@withContext false
             }
 
-            context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { writer ->
+            // "w" alone keeps the end of a longer old file since Android 10
+            context.contentResolver.openOutputStream(uri, "wt")?.bufferedWriter()?.use { writer ->
                 writer.write(result.stdout)
                 writer.newLine()
             } ?: return@withContext false

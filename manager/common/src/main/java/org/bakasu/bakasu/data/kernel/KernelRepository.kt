@@ -90,9 +90,10 @@ class KernelRepository(
         Natives.setSuLogEnabled(enabled)
     }
 
-    suspend fun setSelinuxHideEnabled(enabled: Boolean): Int = withContext(Dispatchers.IO) {
-        Natives.setSelinuxHideEnabled(enabled).also {
-            ksuCliRepository.execKsud("feature save", true)
+    // null: the change was not saved and is taken back
+    suspend fun setSelinuxHideEnabled(enabled: Boolean): Int? = ksuCliRepository.changeFeature {
+        Natives.setSelinuxHideEnabled(enabled).takeIf {
+            ksuCliRepository.saveFeature("selinux_hide") { saved -> Natives.setSelinuxHideEnabled(saved) }
         }
     }
 
@@ -101,7 +102,7 @@ class KernelRepository(
     fun isLateLoadMode(): Boolean = runCatching { Natives.isLateLoadMode }.getOrDefault(false)
 
     // a change that is not saved is gone after a reboot: report it as failed
-    private suspend fun saveFeature(block: () -> Boolean): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun saveFeature(block: () -> Boolean): Boolean = ksuCliRepository.changeFeature {
         block() && ksuCliRepository.execKsud("feature save", true)
     }
 }

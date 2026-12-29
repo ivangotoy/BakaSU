@@ -99,21 +99,21 @@ fun SuSFSConfigScreen() {
     LaunchedEffect(configHelper) {
         configHelper.events.collectLatest { event ->
             when (event) {
-                is SuSFSUiEvent.Error -> if (event.message.isNotBlank()) {
-                    snackBarHost.showReplacingSnackbar(event.message)
-                }
+                is SuSFSUiEvent.Error ->
+                    snackBarHost.showReplacingSnackbar(event.message.ifBlank { operationFailedMsg })
             }
         }
     }
 
     fun requestRefresh() {
-        if (isRefreshing) return
         isRefreshing = true
         coroutineScope.launch {
             try {
                 refreshCoordinator.refresh(forceRefresh = true) { config ->
                     configEnabled = config.enabled
                 }
+                // a restored config that could not be read is not known
+                configEnabled = configHelper.state.value.config?.enabled
             } finally {
                 isRefreshing = false
             }
