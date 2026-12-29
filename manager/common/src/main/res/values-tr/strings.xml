@@ -218,6 +218,7 @@
     <string name="slot_b">B Yuvası</string>
     <string name="horizon_copy_failed">Kopyalama başarısız</string>
     <string name="horizon_unknown_error">Bilinmeyen hata</string>
+    <string name="kernel_flash_running">Zaten bir çekirdek flaşlanıyor. Bitmesini bekleyin.</string>
     <string name="flash_failed_message">Flash\'lama başarısız</string>
     <string name="Lkm_install_methods">LKM onarımı/kurulumu</string>
     <string name="GKI_install_methods">AnyKernel3 Flaşla</string>

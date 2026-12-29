@@ -9,8 +9,11 @@ import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -28,6 +31,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class FlashRepositoryTest {
@@ -67,12 +71,17 @@ class FlashRepositoryTest {
     )
     private val module = FlashOperation.Module("content://example.com/module.zip")
     private val kernelZip = "content://example.com/kernel.zip"
+    private val otherKernelZip = "content://example.com/other-kernel.zip"
 
     // the kernel flash worker thread ends at once on the JVM (its first string resource is null here,
     // before any shell); wait until it ended and the session shows its last state
     private fun awaitKernelFlashEnded() {
-        while (Thread.getAllStackTraces().keys.any { it is HorizonKernelWorker && it.isAlive }) Thread.sleep(10)
+        awaitNoWorker()
         while (!repository.kernelFlashSession.value.progress.isFlashing) Thread.sleep(10)
+    }
+
+    private fun awaitNoWorker() {
+        while (Thread.getAllStackTraces().keys.any { it is HorizonKernelWorker && it.isAlive }) Thread.sleep(10)
     }
 
     @After
@@ -110,6 +119,73 @@ class FlashRepositoryTest {
         repository.startKernelFlash(kernelZip, "_a")
 
         assertNotSame(ended, repository.kernelFlashSession.value)
+    }
+
+    // holds a kernel flash in its first progress report, before it touches any file, until the test
+    // releases it; what the test thread itself dispatches runs at once
+    private inner class HoldingDispatcher : CoroutineDispatcher() {
+        private val testThread = Thread.currentThread()
+        private val queue = ArrayDeque<Runnable>()
+        private var draining = false
+        val held = CountDownLatch(1)
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            if (Thread.currentThread() !== testThread) {
+                held.countDown()
+                release.await()
+                block.run()
+                return
+            }
+            queue.add(block)
+            if (draining) return
+            draining = true
+            while (queue.isNotEmpty()) queue.removeFirst().run()
+            draining = false
+        }
+    }
+
+    // two installers must never write a kernel partition at once: while a flash runs, one of another
+    // zip or slot does not start (how it is refused is not checked here). A flash that does start ends
+    // at once with an exception on the JVM, see awaitKernelFlashEnded
+    @Test(timeout = 30_000)
+    fun anotherKernelFlashDoesNotStartWhileOneRuns() {
+        awaitNoWorker()
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        try {
+            for ((zip, slot) in listOf(otherKernelZip to "_a", kernelZip to "_b")) {
+                val dispatcher = HoldingDispatcher()
+                val repository = FlashRepository(
+                    application,
+                    CoroutineScope(SupervisorJob() + dispatcher),
+                    ModuleFileRepository(application),
+                    KsuCliRepository(application),
+                )
+                repository.startKernelFlash(kernelZip, "_a")
+                assumeTrue("the first flash is not held", dispatcher.held.await(5, TimeUnit.SECONDS))
+
+                val secondEnded = CountDownLatch(1)
+                Thread.setDefaultUncaughtExceptionHandler { _, _ -> secondEnded.countDown() }
+                runCatching { repository.startKernelFlash(zip, slot) }
+
+                assertFalse("$zip was flashed to $slot beside the running flash", secondEnded.await(2, TimeUnit.SECONDS))
+            }
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previousHandler)
+        }
+    }
+
+    // once a flash is over, whatever its end was, another zip and another slot are flashed
+    @Test(timeout = 30_000)
+    fun anotherKernelFlashStartsAfterTheRunEnded() {
+        for ((zip, slot) in listOf(kernelZip to "_a", otherKernelZip to "_a", otherKernelZip to "_b")) {
+            repository.startKernelFlash(zip, slot)
+            awaitKernelFlashEnded()
+
+            val session = repository.kernelFlashSession.value
+            assertEquals(zip, session.requestUri)
+            assertEquals(slot, session.selectedSlot)
+            assertEquals("", session.progress.error)
+        }
     }
 
     // the screen was recreated after the run ended unobserved: it gets that run's output and result,

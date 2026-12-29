@@ -157,6 +157,7 @@
     <string name="slot_b">Slot B</string>
     <string name="horizon_copy_failed">Menyalin gagal</string>
     <string name="horizon_unknown_error">Kesalahan tidak diketahui</string>
+    <string name="kernel_flash_running">Pemasangan kernel sudah berjalan. Tunggu hingga selesai.</string>
     <string name="flash_failed_message">Pasang gagal</string>
     <string name="Lkm_install_methods">Perbaikan/pemasangan LKM</string>
     <string name="GKI_install_methods">Pasang AnyKernel3</string>

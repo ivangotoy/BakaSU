@@ -162,6 +162,7 @@
     <string name="slot_b">スロット B</string>
     <string name="horizon_copy_failed">コピーに失敗しました</string>
     <string name="horizon_unknown_error">不明なエラー</string>
+    <string name="kernel_flash_running">すでにカーネルをフラッシュ中です。完了するまでお待ちください。</string>
     <string name="flash_failed_message">フラッシュに失敗しました</string>
     <string name="Lkm_install_methods">LKM の修復またはインストール</string>
     <string name="GKI_install_methods">AnyKernel3 をフラッシュ</string>

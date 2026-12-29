@@ -314,6 +314,7 @@
     <string name="slot_b">Slot B</string>
     <string name="horizon_copy_failed">Copy failed</string>
     <string name="horizon_unknown_error">Unknown error</string>
+    <string name="kernel_flash_running">A kernel is already being flashed. Wait for it to finish.</string>
     <string name="flash_failed_message">Flash failed</string>
     <string name="Lkm_install_methods">LKM repair/installation</string>
     <string name="GKI_install_methods">Flash AnyKernel3</string>

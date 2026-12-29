@@ -228,6 +228,7 @@
     <string name="slot_b">B Slot</string>
     <string name="horizon_copy_failed">Másolás meghiúsult</string>
     <string name="horizon_unknown_error">Hiba ismeretlen</string>
+    <string name="kernel_flash_running">Egy kernel telepítése már folyamatban van. Várd meg, amíg befejeződik.</string>
     <string name="flash_failed_message">Telepítés sikertelen</string>
     <string name="Lkm_install_methods">LKM javítás / telepítés</string>
     <string name="GKI_install_methods">Anykernel3 telepítés</string>

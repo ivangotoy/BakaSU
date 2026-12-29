@@ -171,6 +171,7 @@
     <string name="slot_b">슬롯 B</string>
     <string name="horizon_copy_failed">복사 실패</string>
     <string name="horizon_unknown_error">알 수 없는 오류</string>
+    <string name="kernel_flash_running">이미 커널을 플래싱하는 중입니다. 완료될 때까지 기다려 주세요.</string>
     <string name="flash_failed_message">플래싱 실패</string>
     <string name="Lkm_install_methods">LKM 수리/설치</string>
     <string name="GKI_install_methods">AnyKernel3 플래싱</string>
