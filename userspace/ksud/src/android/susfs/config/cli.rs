@@ -205,6 +205,9 @@ pub fn run(command: ConfigCommand) -> Result<()> {
                 crate::android::susfs::api::features::package_list::validate_app_strings(&joined)
                     .with_context(|| format!("{field} in the restored config"))?;
             }
+            config
+                .validate()
+                .context("a value in the restored config cannot be applied")?;
             config.save()?;
             // A restored config may change `enabled`; bring the ksu_susfs hard
             // link back in sync with the new state.
@@ -221,7 +224,7 @@ pub fn run(command: ConfigCommand) -> Result<()> {
             StringConfigCommand::Remove => {
                 update_config(|config| config.set_priority_uid_filter("").map(|_| ()))
             }
-            StringConfigCommand::List => print_json(&Config::read_or_default().priority_uid_filter),
+            StringConfigCommand::List => print_json(&read_existing()?.priority_uid_filter),
         },
         ConfigCommand::SusPathUidFilter { command } => match command {
             StringConfigCommand::Add { value } => {
@@ -230,7 +233,7 @@ pub fn run(command: ConfigCommand) -> Result<()> {
             StringConfigCommand::Remove => {
                 update_config(|config| config.set_sus_path_uid_filter("").map(|_| ()))
             }
-            StringConfigCommand::List => print_json(&Config::read_or_default().sus_path_uid_filter),
+            StringConfigCommand::List => print_json(&read_existing()?.sus_path_uid_filter),
         },
         ConfigCommand::Logging { command } => run_boolean(BooleanField::Logging, command),
         ConfigCommand::HideSusMntsForNonSuProcs { command } => {
@@ -274,7 +277,7 @@ fn print_json(value: &(impl Serialize + ?Sized)) -> Result<()> {
 
 fn run_boolean(field: BooleanField, command: ToggleConfigCommand) -> Result<()> {
     if matches!(command, ToggleConfigCommand::List) {
-        let config = Config::read_or_default();
+        let config = read_existing()?;
         let value = match field {
             BooleanField::AvcLogSpoofing => config.avc_log_spoofing,
             BooleanField::Logging => config.logging,
@@ -308,7 +311,7 @@ fn run_string(command: StringConfigCommand) -> Result<()> {
         StringConfigCommand::Remove => {
             update_config(|config| config.set_cmdline_or_bootconfig("").map(|_| ()))
         }
-        StringConfigCommand::List => print_json(&Config::read_or_default().cmdline_or_bootconfig),
+        StringConfigCommand::List => print_json(&read_existing()?.cmdline_or_bootconfig),
     }
 }
 
@@ -320,7 +323,7 @@ fn run_uname(command: UnameConfigCommand) -> Result<()> {
         UnameConfigCommand::Remove => {
             update_config(|config| config.set_uname("default", "default").map(|_| ()))
         }
-        UnameConfigCommand::List => print_json(&Config::read_or_default().uname),
+        UnameConfigCommand::List => print_json(&read_existing()?.uname),
     }
 }
 
@@ -333,7 +336,7 @@ fn run_sus_path(command: SusPathConfigCommand) -> Result<()> {
             config.remove_sus_path(&path);
             Ok(())
         }),
-        SusPathConfigCommand::List => print_json(&Config::read_or_default().sus_path),
+        SusPathConfigCommand::List => print_json(&read_existing()?.sus_path),
     }
 }
 
@@ -375,7 +378,7 @@ fn run_sus_kstat(command: SusKstatConfigCommand) -> Result<()> {
             config.remove_sus_kstat(&path);
             Ok(())
         }),
-        SusKstatConfigCommand::List => print_json(&Config::read_or_default().sus_kstat),
+        SusKstatConfigCommand::List => print_json(&read_existing()?.sus_kstat),
     }
 }
 
@@ -416,7 +419,7 @@ fn run_open_redirect(command: OpenRedirectConfigCommand) -> Result<()> {
             config.remove_open_redirect(&target_path);
             Ok(())
         }),
-        OpenRedirectConfigCommand::List => print_json(&Config::read_or_default().open_redirect),
+        OpenRedirectConfigCommand::List => print_json(&read_existing()?.open_redirect),
     }
 }
 
@@ -429,6 +432,6 @@ fn run_path(command: PathConfigCommand) -> Result<()> {
             config.remove_sus_map(&path);
             Ok(())
         }),
-        PathConfigCommand::List => print_json(&Config::read_or_default().sus_map),
+        PathConfigCommand::List => print_json(&read_existing()?.sus_map),
     }
 }
