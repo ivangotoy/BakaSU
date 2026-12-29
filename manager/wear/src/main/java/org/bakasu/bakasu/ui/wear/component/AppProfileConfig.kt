@@ -37,14 +37,19 @@ fun AppProfileConfig(
     onChooseTemplate: () -> Unit,
 ) {
     var draft by rememberSaveable(profile.name, profile.currentUid) { mutableStateOf(profile) }
-    var rulesCleared by rememberSaveable(profile.name, profile.currentUid) { mutableStateOf(false) }
-    LaunchedEffect(profile.rules) {
-        // Rules first read after the page opened were not cleared here: saving the draft would erase them.
-        if (draft.rules.isEmpty() && !rulesCleared) draft = draft.copy(rules = profile.rules)
+    // Rules this page has shown or tried to save.
+    var knownRules by rememberSaveable(profile.name, profile.currentUid) { mutableStateOf(setOf(profile.rules)) }
+    LaunchedEffect(profile.rules, draft.rules.isEmpty()) {
+        // Stored rules the page has never shown were not cleared here: saving the draft would erase them.
+        if (draft.rules.isEmpty() && profile.rules !in knownRules) {
+            draft = draft.copy(rules = profile.rules)
+            knownRules += profile.rules
+        }
     }
-    val updateDraft: (AppProfile) -> Unit = {
-        rulesCleared = it.rules.isEmpty() && (rulesCleared || profile.rules.isNotEmpty())
-        draft = it
+    val updateDraft: (AppProfile) -> Unit = { draft = it }
+    val saveDraft = {
+        knownRules += draft.rules
+        onProfileChange(draft)
     }
     val rulesChanged = draft.rules != profile.rules
     LaunchedEffect(draft.rules, rulesChanged) {
@@ -62,7 +67,7 @@ fun AppProfileConfig(
         }
         ScreenList(
             onBack = onBack,
-            onConfirm = { onProfileChange(draft) },
+            onConfirm = saveDraft,
             confirmLabel = saveLabel,
             confirmIcon = Icons.Rounded.Save,
             confirmEnabled = draft != profile && isSELinuxDomainValid(draft.context) && validRules,
