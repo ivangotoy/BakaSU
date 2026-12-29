@@ -598,10 +598,16 @@ static int do_insmod(const struct module_ctx *m, int argc, char **argv)
 
             ret = syscall(__NR_init_module, image, st.st_size, params_buf);
             saved_errno = errno;
-            munmap(image, st.st_size);
-            close(fd);
-            errno = saved_errno;
-            goto out;
+            /*
+             * Patching breaks a signature made with a key the kernel knows,
+             * which is fatal even without enforcement: load the file as it is.
+             */
+            if (!ret || saved_errno != EKEYREJECTED) {
+                munmap(image, st.st_size);
+                close(fd);
+                errno = saved_errno;
+                goto out;
+            }
         }
         munmap(image, st.st_size);
     }
