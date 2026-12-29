@@ -1,7 +1,8 @@
-use std::{fs, process::Command};
+use std::{fs, process::Command, thread, time::Duration};
 
 use anyhow::Result;
 use log::{info, warn};
+use rustix::io::Errno;
 
 use crate::android::utils;
 
@@ -148,9 +149,21 @@ pub fn unload() -> Result<()> {
 
     // 4. delete_module("kernelsu")
     info!("unload: removing kernelsu module...");
-    let unloaded = rustix::system::delete_module(c"kernelsu", 0)
-        .inspect_err(|e| warn!("unload: delete_module kernelsu failed: {e}"))
-        .is_ok();
+    // a killed process closes its files late in its exit, the module is in use until then
+    let mut retries = 40;
+    let unloaded = loop {
+        match rustix::system::delete_module(c"kernelsu", 0) {
+            Err(Errno::WOULDBLOCK) if retries > 0 => {
+                retries -= 1;
+                thread::sleep(Duration::from_millis(50));
+            }
+            result => {
+                break result
+                    .inspect_err(|e| warn!("unload: delete_module kernelsu failed: {e}"))
+                    .is_ok();
+            }
+        }
+    };
 
     // 5. start (Android init start command - restarts all services)
     info!("unload: restarting Android services...");
