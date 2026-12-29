@@ -15,8 +15,13 @@ enum class ZipType(@param:StringRes val resId: Int, @param:StringRes val unknown
 
     companion object {
         fun detect(files: Set<String>): ZipType = when {
-            files.any { it.endsWith("module.prop") } -> MODULE
+            "module.prop" in files -> MODULE
+
             files.any { it.endsWith("anykernel.sh") } && files.any { it.startsWith("tools/") } -> KERNEL
+
+            // a script package may call it ./module.prop
+            files.any { it.endsWith("module.prop") } -> MODULE
+
             else -> UNKNOWN
         }
     }
@@ -43,7 +48,8 @@ class ZipFileDetector {
                 val entries = zip.entries
                 while (entries.hasMoreElements()) {
                     val entry = entries.nextElement()
-                    if (entry.name.lowercase() == "module.prop" || entry.name.endsWith("/module.prop")) {
+                    // the entry ksud installs from: this exact name, the last one if it is there twice
+                    if (entry.name == "module.prop") {
                         val props = zip.getInputStream(entry).use(::parseSimpleProps)
 
                         zipInfo = zipInfo.copy(
@@ -53,7 +59,6 @@ class ZipFileDetector {
                             author = props["author"] ?: "",
                             description = props["description"] ?: "",
                         )
-                        break
                     }
                 }
             }
@@ -107,7 +112,7 @@ class ZipFileDetector {
                     foundFiles.add(name)
 
                     when {
-                        name.endsWith("module.prop") -> {
+                        name == "module.prop" -> {
                             zip.getInputStream(entry).use { props.putAll(parseSimpleProps(it)) }
                         }
 

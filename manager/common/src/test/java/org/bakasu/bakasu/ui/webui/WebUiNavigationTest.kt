@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.AndroidRuntimeException
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -18,6 +19,7 @@ import org.bakasu.bakasu.domain.model.WebUiCommandResult
 import org.bakasu.bakasu.domain.model.WebUiProcess
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -126,5 +128,31 @@ class WebUiNavigationTest {
         assertFalse(page.loadsFromTheNetwork("https://example.org/"))
 
         assertEquals(1, browserStarts)
+    }
+
+    // intent:, file: and content: addresses could reach apps and files of the phone: the browser is for web pages only
+    @Test
+    fun linksThatAreNotWebPagesAreBlocked() {
+        val page = modulePage()
+
+        for (url in listOf("intent://scan/#Intent;scheme=zxing;end", "file:///data/local/tmp/a.html", "content://media/1", "market://details?id=a")) {
+            assertFalse(url, page.loadsFromTheNetwork(url))
+        }
+
+        assertEquals(0, browserStarts)
+    }
+
+    // the page of a watch module closes its session when the WebView is missing: it must see that there is no page
+    @Test
+    fun missingWebViewIsNeverReportedAsReady() {
+        val settings = AppSettingsRepository(activity, CoroutineScope(Job()).apply { cancel() })
+        val state = WebUIState().apply { modDir = "/data/adb/modules/demo" }
+
+        val created = runCatching {
+            createWebView(activity, state, backend, settings, colorsCssProvider = { "" }, webViewFactory = { throw AndroidRuntimeException("no WebView") })
+        }
+
+        assertTrue(created.isFailure || state.uiEvent is WebUIEvent.Error)
+        assertNull(state.webView)
     }
 }
