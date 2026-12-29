@@ -136,6 +136,10 @@ pub fn run(package_name: &String, kmi: Option<String>, allow_shell: bool) -> Res
     if let Err(e) = metamodule::exec_mount_script(defs::MODULE_DIR) {
         warn!("execute metamodule mount failed: {e}");
     }
+    // Load umount config and apply to kernel
+    if let Err(e) = crate::android::umount_config::load_umount_config() {
+        warn!("load umount config failed: {e}");
+    }
     // 11. Execute dynamic manager booted load
     if let Err(e) = dynamic_manager::booted_load() {
         warn!("set dynamic manager failed: {e}");
