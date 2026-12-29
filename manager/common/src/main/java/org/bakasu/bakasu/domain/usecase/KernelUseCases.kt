@@ -15,7 +15,7 @@ class GetKernelFeatureSettingsUseCase(private val repository: KernelRepository) 
 }
 
 class SetSuEnabledUseCase(private val repository: KernelRepository) {
-    suspend operator fun invoke(enabled: Boolean) = repository.setSuEnabled(enabled)
+    suspend operator fun invoke(enabled: Boolean, save: Boolean = true) = repository.setSuEnabled(enabled, save)
 }
 
 class SetKernelUmountEnabledUseCase(private val repository: KernelRepository) {

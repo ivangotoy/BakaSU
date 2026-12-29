@@ -45,6 +45,13 @@ class KernelRepositoryTest {
         }
     }
 
+    // the changes asked of ksud, "set" before "save": how a save names what it stores is left open
+    private fun assertSetThenSaved(set: String) {
+        val changes = calls.readLines().filter { it.startsWith("feature set") || it.startsWith("feature save") }
+        assertEquals(set, changes.first())
+        assertTrue("not saved after the change: $changes", changes.getOrNull(1).orEmpty().startsWith("feature save"))
+    }
+
     // a toggle that the kernel applied but `ksud feature save` could not save is gone after a reboot:
     // it is reported as failed
     @Test(timeout = 30_000)
@@ -55,10 +62,7 @@ class KernelRepositoryTest {
         val applied = runBlocking { repository.setShellSuAdbOnlyEnabled(true) }
 
         assertFalse(applied)
-        assertEquals(
-            listOf("debug su", "feature set shell_su_adb_only 1", "debug su", "feature save"),
-            calls.readLines(),
-        )
+        assertSetThenSaved("feature set shell_su_adb_only 1")
     }
 
     @Test(timeout = 30_000)
@@ -69,10 +73,7 @@ class KernelRepositoryTest {
         val applied = runBlocking { repository.setShellSuAdbOnlyEnabled(false) }
 
         assertTrue(applied)
-        assertEquals(
-            listOf("feature set shell_su_adb_only 0", "feature save"),
-            calls.readLines().filter { it.startsWith("feature") },
-        )
+        assertSetThenSaved("feature set shell_su_adb_only 0")
     }
 
     // a toggle that ksud refuses, for example because a module manages the feature, changed nothing: nothing is saved

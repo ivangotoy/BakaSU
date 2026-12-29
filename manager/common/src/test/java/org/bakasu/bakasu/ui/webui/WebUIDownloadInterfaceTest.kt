@@ -81,7 +81,8 @@ class WebUIDownloadInterfaceTest {
         val state = WebUIState().apply { webView = WebView(ContextWrapper(null)) }
         Log.messages.clear()
 
-        WebUIDownloadInterface(state).openExternal("https://user:$secret@example.com/path?token=$secret")
+        // telling the user needs a context, which the stub does not have: only the log line counts here
+        runCatching { WebUIDownloadInterface(state).openExternal("https://user:$secret@example.com/path?token=$secret") }
 
         assertEquals(
             listOf("WebUIDownload: Failed to open https://example.com/path"),
