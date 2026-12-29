@@ -25,6 +25,7 @@ import org.bakasu.bakasu.domain.usecase.ConfigureSuLogUseCase
 import org.bakasu.bakasu.domain.usecase.GetKernelFeatureSettingsUseCase
 import org.bakasu.bakasu.domain.usecase.GetPlatformFeatureStatusUseCase
 import org.bakasu.bakasu.domain.usecase.LoadSettingsPlatformUseCase
+import org.bakasu.bakasu.domain.usecase.ObserveSettingsWriteErrorsUseCase
 import org.bakasu.bakasu.domain.usecase.SetDefaultUmountModulesUseCase
 import org.bakasu.bakasu.domain.usecase.SetKernelUmountEnabledUseCase
 import org.bakasu.bakasu.domain.usecase.SetSelinuxHideEnabledUseCase
@@ -179,6 +180,7 @@ class SettingsViewModel(
     private val setSuLogEnabled: ConfigureSuLogUseCase,
     private val setSelinuxHideEnabled: SetSelinuxHideEnabledUseCase,
     private val setDefaultUmountModules: SetDefaultUmountModulesUseCase,
+    private val observeWriteErrors: ObserveSettingsWriteErrorsUseCase,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(SettingsUiState())
     val state: StateFlow<SettingsUiState> = mutableState.asStateFlow()
@@ -187,6 +189,9 @@ class SettingsViewModel(
     val events: SharedFlow<SettingsUiEvent> = mutableEvents.asSharedFlow()
 
     init {
+        viewModelScope.launch {
+            observeWriteErrors().collect { mutableEvents.emit(SettingsUiEvent.Message(R.string.operation_failed)) }
+        }
         dispatch(SettingsUiAction.Initialize)
     }
 

@@ -128,6 +128,7 @@ import org.bakasu.bakasu.domain.usecase.ObserveProfileTemplateOfflineUseCase
 import org.bakasu.bakasu.domain.usecase.ObserveProfileTemplateRefreshingUseCase
 import org.bakasu.bakasu.domain.usecase.ObserveProfileTemplatesUseCase
 import org.bakasu.bakasu.domain.usecase.ObserveRepositorySourcesUseCase
+import org.bakasu.bakasu.domain.usecase.ObserveSettingsWriteErrorsUseCase
 import org.bakasu.bakasu.domain.usecase.ObserveStartupStateUseCase
 import org.bakasu.bakasu.domain.usecase.ObserveSulogStateUseCase
 import org.bakasu.bakasu.domain.usecase.ObserveSuperUserStateUseCase
@@ -310,6 +311,7 @@ val repositoryModule = module {
 
 val useCaseModule = module {
     factoryOf(::GetAppPreferencesUseCase)
+    factoryOf(::ObserveSettingsWriteErrorsUseCase)
     factoryOf(::UpdateAppPreferencesUseCase)
     factoryOf(::InitializeApplicationUseCase)
     factoryOf(::GetHomeBasicInfoUseCase)
