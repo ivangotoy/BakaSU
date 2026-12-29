@@ -111,7 +111,7 @@ fun getBugreportFile(context: Context, ksuCliRepository: KsuCliRepository): File
 
     // modules
     val modulesFile = File(bugreportDir, "modules.json")
-    modulesFile.writeText(ksuCliRepository.listModules())
+    modulesFile.writeText(runCatching { ksuCliRepository.listModules() }.getOrElse { it.toString() })
 
     val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH_mm")
     val current = LocalDateTime.now().format(formatter)

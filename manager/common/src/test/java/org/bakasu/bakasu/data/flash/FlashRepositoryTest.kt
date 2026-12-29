@@ -4,12 +4,16 @@ import android.app.Application
 import android.content.ContentResolver
 import android.content.pm.ApplicationInfo
 import android.content.res.Resources
+import android.os.Handler
+import android.os.Looper
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -241,5 +245,49 @@ class FlashRepositoryTest {
         repository.execute(module).toList()
 
         assertEquals(2, opened.get())
+    }
+
+    // the last line ksud prints is often the reason of a failure: every line of both streams reaches the
+    // screen and the saved log before the result, also while the main thread draws and ksud already ended
+    @Test(timeout = 30_000)
+    fun lastLinesOfKsudAreKeptWhileTheMainThreadIsBusy() = runBlocking {
+        val ended = File(dir, "ended")
+        File(dir, System.mapLibraryName("ksud")).apply {
+            writeText(
+                $$"""
+                #!/bin/sh
+                [ "$1" = debug ] && exec sh
+                echo "- Restoring boot"
+                echo
+                echo "Warning: slow storage" >&2
+                echo "- Writing"
+                echo "Error: No space left on device" >&2
+                echo > "${0%/*}/ended"
+                exit 3
+                """.trimIndent() + "\n",
+            )
+            setExecutable(true)
+        }
+        val mainThreadBusy = CountDownLatch(1)
+        Handler(Looper.getMainLooper()).post { mainThreadBusy.await() }
+
+        val run = async(Dispatchers.IO) { repository.execute(FlashOperation.Restore).toList() }
+        try {
+            while (!ended.exists()) delay(10.milliseconds)
+            withTimeoutOrNull(1.seconds) { run.join() }
+        } finally {
+            mainThreadBusy.countDown()
+        }
+
+        val updates = run.await()
+        assertEquals(
+            listOf("- Restoring boot", "", "- Writing"),
+            updates.filterIsInstance<FlashOperationUpdate.Output>().map { it.line },
+        )
+        assertEquals(
+            listOf("Warning: slow storage", "Error: No space left on device"),
+            updates.filterIsInstance<FlashOperationUpdate.ErrorOutput>().map { it.line },
+        )
+        assertEquals(FlashOperationUpdate.Completed(showReboot = false, code = 3), updates.last())
     }
 }

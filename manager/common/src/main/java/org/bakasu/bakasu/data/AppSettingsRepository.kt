@@ -3,6 +3,7 @@ package org.bakasu.bakasu.data
 import android.content.Context
 import android.util.Log
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -14,11 +15,16 @@ import androidx.datastore.preferences.preferencesDataStoreFile
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import org.bakasu.bakasu.data.settings.CompanionBridgeConfig
@@ -46,6 +52,7 @@ class AppSettingsRepository(
 ) {
     private val appContext = context.applicationContext
     private val dataStore: DataStore<Preferences> = PreferenceDataStoreFactory.create(
+        corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
         migrations = listOf(
             SharedPreferencesMigration(appContext, "settings"),
             SharedPreferencesMigration(appContext, "theme_prefs"),
@@ -60,6 +67,8 @@ class AppSettingsRepository(
     )
 
     private val writes = Channel<(MutablePreferences) -> Unit>(Channel.UNLIMITED)
+    private val mutableWriteErrors = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val writeErrors = mutableWriteErrors.asSharedFlow()
 
     @Volatile internal var snapshot: Preferences? = null
         private set
@@ -76,6 +85,7 @@ class AppSettingsRepository(
                     dataStore.edit { write(it) }
                 } catch (error: IOException) {
                     Log.w("AppSettings", "Could not persist settings", error)
+                    mutableWriteErrors.tryEmit(Unit)
                 }
             }
         }
@@ -94,9 +104,11 @@ class AppSettingsRepository(
 
     val proxy: ProxyConfig get() = proxySettings.value
 
-    suspend fun saveProxy(config: ProxyConfig) {
-        val stored = withContext(Dispatchers.IO) { config.encryptCredentials() }
-        proxySettings.update { stored }
+    private val proxyMutex = Mutex()
+
+    // the proxy in use has to be the one in the file: one save at a time, and none is left halfway
+    suspend fun saveProxy(config: ProxyConfig) = withContext(Dispatchers.IO + NonCancellable) {
+        proxyMutex.withLock { proxySettings.save(config.encryptCredentials()) }
     }
 
     fun <T : Any> group(
@@ -119,10 +131,12 @@ class AppSettingsRepository(
     private val sourcesKey = stringPreferencesKey("module_repository_sources")
     internal val repositorySources get() = snapshot?.get(sourcesKey)
 
-    internal suspend fun saveRepositorySources(json: String) {
-        dataStore.edit { it[sourcesKey] = json }
+    internal suspend fun saveRepositorySources(json: String) = save(sourcesKey, json)
+
+    internal suspend fun save(key: Preferences.Key<String>, value: String) {
+        dataStore.edit { it[key] = value }
         synchronized(this) {
-            snapshot = checkNotNull(snapshot).toMutablePreferences().apply { this[sourcesKey] = json }
+            snapshot = checkNotNull(snapshot).toMutablePreferences().apply { this[key] = value }
         }
     }
 }

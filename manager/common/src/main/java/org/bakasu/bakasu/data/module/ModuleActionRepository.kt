@@ -6,8 +6,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -30,7 +32,7 @@ class ModuleActionRepository(
             close()
         }
         awaitClose { task.cancel() }
-    }
+    }.buffer(Channel.UNLIMITED) // trySend drops lines when the buffer is full
 
     suspend fun saveLog(content: String): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
