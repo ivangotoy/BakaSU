@@ -16,9 +16,12 @@ enum class ZipType(@param:StringRes val resId: Int, @param:StringRes val unknown
     companion object {
         fun detect(files: Set<String>): ZipType = when {
             "module.prop" in files -> MODULE
+
             files.any { it.endsWith("anykernel.sh") } && files.any { it.startsWith("tools/") } -> KERNEL
+
             // a script package may call it ./module.prop
             files.any { it.endsWith("module.prop") } -> MODULE
+
             else -> UNKNOWN
         }
     }
