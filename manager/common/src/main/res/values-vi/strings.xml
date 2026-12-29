@@ -553,6 +553,7 @@
     <string name="susfs_backup_import_success">Cấu hình đã nhập thành công</string>
     <string name="susfs_backup_export_failed">Thất bại khi xuất cấu hình</string>
     <string name="susfs_backup_import_failed">Thất bại khi nhập cấu hình</string>
+    <string name="susfs_backup_import_left_out">Các giá trị này không được nhập vì không thể áp dụng</string>
     <string name="susfs_backup_import_confirm_title">Xác nhận Nhập</string>
     <string name="susfs_backup_import_confirm_message">Việc này sẽ ghi đè cấu hình SuSFS hiện tại. Tiếp tục chứ?</string>
     <string name="susfs_backup_import_label">Nhập</string>

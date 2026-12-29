@@ -542,6 +542,7 @@
     <string name="susfs_backup_import_success">কনফিগারেশন সফলভাবে ইমপোর্ট হয়েছে</string>
     <string name="susfs_backup_export_failed">কনফিগারেশন এক্সপোর্ট করতে ব্যর্থ</string>
     <string name="susfs_backup_import_failed">কনফিগারেশন ইমপোর্ট করতে ব্যর্থ</string>
+    <string name="susfs_backup_import_left_out">এই মানগুলো প্রয়োগ করা যায় না বলে আমদানি করা হয়নি</string>
     <string name="susfs_backup_import_confirm_title">ইমপোর্ট নিশ্চিত করুন</string>
     <string name="susfs_backup_import_confirm_message">এটি বর্তমান SuSFS কনফিগারেশন ওভাররাইট করবে। চালিয়ে যাবেন?</string>
     <string name="susfs_backup_import_label">ইমপোর্ট</string>

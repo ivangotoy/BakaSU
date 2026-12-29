@@ -478,9 +478,14 @@ pub fn prune_modules() -> Result<()> {
             warn!("Failed to clear configs for {module_id}: {e}");
         }
 
-        // Finally remove the module directory
-        if let Err(e) = remove_dir_all(module) {
-            warn!("Failed to remove {}: {e}", module.display());
+        // Finally remove the module directory. Moved aside first: a deletion cut off half way
+        // could leave live scripts without the remove marker
+        let trash = hot_install::stash(module, module_id).unwrap_or_else(|e| {
+            warn!("{e:#}, removing it in place");
+            module.to_path_buf()
+        });
+        if let Err(e) = remove_dir_all(&trash) {
+            warn!("Failed to remove {}: {e}", trash.display());
         }
 
         Ok(())
@@ -567,7 +572,7 @@ fn next_boot_modules() -> BTreeMap<String, PathBuf> {
             continue;
         };
         for entry in entries.flatten() {
-            let module_path = entry.path();
+            let mut module_path = entry.path();
             if !module_path.is_dir() {
                 continue;
             }
@@ -575,6 +580,14 @@ fn next_boot_modules() -> BTreeMap<String, PathBuf> {
                 continue;
             };
             let id = id.to_string();
+            // the staging of a killed or running install is not applied, what it set aside is
+            let saved = Path::new(defs::STAGED_UPDATE_DIR).join(&id);
+            if src_dir == defs::MODULE_UPDATE_DIR && staged_update::is_unfinished(&saved) {
+                if !saved.is_dir() {
+                    continue;
+                }
+                module_path = saved;
+            }
             if module_path.join(defs::DISABLE_FILE_NAME).exists()
                 || module_path.join(defs::REMOVE_FILE_NAME).exists()
             {
@@ -715,13 +728,18 @@ pub fn handle_updated_modules() -> Result<()> {
                 return Ok(());
             }
             let module_dir = modules_root.join(name);
-            let mut disabled = false;
-            let mut removed = false;
             let mut stashed = None;
             if module_dir.exists() {
-                // If the old module is disabled, we need to also disable the new one
-                disabled = module_dir.join(defs::DISABLE_FILE_NAME).exists();
-                removed = module_dir.join(defs::REMOVE_FILE_NAME).exists();
+                // If the old module is disabled, we need to also disable the new one. Marked before
+                // the old one is moved: a boot cut off in between must not lose it
+                if let Some(marker) = [defs::REMOVE_FILE_NAME, defs::DISABLE_FILE_NAME]
+                    .into_iter()
+                    .find(|marker| module_dir.join(marker).exists())
+                    && let Err(e) = ensure_file_exists(updated_module.join(marker))
+                {
+                    warn!("Failed to update {}: {e}", module_dir.display());
+                    return Ok(());
+                }
                 // Moved aside, not deleted in place: a removal failing half way would leave a
                 // broken module live and stop the remaining updates
                 match crate::android::hot_install::stash(&module_dir, &name.to_string_lossy()) {
@@ -746,17 +764,6 @@ pub fn handle_updated_modules() -> Result<()> {
                 && let Err(e) = remove_dir_all(old)
             {
                 warn!("Failed to remove {}: {e}", old.display());
-            }
-            if removed {
-                let path = module_dir.join(defs::REMOVE_FILE_NAME);
-                if let Err(e) = ensure_file_exists(&path) {
-                    warn!("Failed to create {}: {e}", path.display());
-                }
-            } else if disabled {
-                let path = module_dir.join(defs::DISABLE_FILE_NAME);
-                if let Err(e) = ensure_file_exists(&path) {
-                    warn!("Failed to create {}: {e}", path.display());
-                }
             }
         }
         Ok(())
@@ -841,7 +848,7 @@ fn install_module_to_system(zip: &str) -> Result<String> {
         {
             let existing_id = read_module_prop(&existing_path)
                 .ok()
-                .and_then(|m| m.get("id").cloned())
+                .and_then(|m| m.get("id").map(|id| id.trim().to_string()))
                 .unwrap_or_else(|| "unknown".to_string());
 
             if existing_id != module_id {
@@ -912,6 +919,8 @@ fn install_module_to_system(zip: &str) -> Result<String> {
     println!("- Running module installer");
     exec_install_script(zip, is_metamodule, module_id)
         .inspect_err(|_| discard_staged_install(&updated_dir, module_id, &live, &earlier))?;
+    // every filesystem: a metamodule may have put module files into an image of its own
+    rustix::fs::sync();
 
     // Only ksud marks a waiting update: a marker shipped in the zip would never go away
     std::fs::remove_file(updated_dir.join(UPDATE_FILE_NAME)).ok();

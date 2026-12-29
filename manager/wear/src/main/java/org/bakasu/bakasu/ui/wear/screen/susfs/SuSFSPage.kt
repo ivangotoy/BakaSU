@@ -178,6 +178,16 @@ fun SuSFSPage(onBack: () -> Unit) {
     ) {
         submit({ SuSFSUiAction.ImportConfig(pendingImport, it) })
     }
+    if (state.importLeftOut.isNotEmpty()) {
+        NoticeDialog(
+            visible = true,
+            onDismissRequest = { viewModel.dispatch(SuSFSUiAction.DismissImportLeftOut) },
+            icon = { DialogIcon(Icons.Rounded.Warning) },
+            title = { Text(stringResource(R.string.susfs_backup_import_left_out)) },
+            text = { Text(state.importLeftOut.joinToString("\n")) },
+            confirmLabel = stringResource(R.string.close),
+        )
+    }
     val restore = rememberConfirmDialog(
         stringResource(R.string.susfs_backup_restore_default),
         stringResource(R.string.susfs_backup_restore_default_desc),
