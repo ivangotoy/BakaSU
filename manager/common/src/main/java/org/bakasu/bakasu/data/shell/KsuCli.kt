@@ -17,6 +17,9 @@ import java.util.Properties
 import java.util.concurrent.Executor
 import java.util.zip.ZipFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.bakasu.bakasu.BuildConfig
 import org.bakasu.bakasu.Natives
@@ -42,6 +45,7 @@ class KsuCliRepository(context: Context) {
 
     private val nativeLibraryDir = context.applicationInfo.nativeLibraryDir
     private val shellLock = Any()
+    private val featureLock = Mutex()
     private var rootShell: Shell? = null
     private var globalMountShell: Shell? = null
 
@@ -202,6 +206,18 @@ class KsuCliRepository(context: Context) {
         val valueLine =
             out.firstOrNull { it.trim().startsWith("Value:") } ?: return@withContext null
         valueLine.substringAfter("Value:").trim().toLongOrNull()
+    }
+
+    // `feature save` stores the live value of every feature: one change at a time, and none stops half-way
+    suspend fun <T> changeFeature(block: suspend () -> T): T = featureLock.withLock {
+        withContext(NonCancellable + Dispatchers.IO) { block() }
+    }
+
+    // within changeFeature: a value that was not saved must not stay live, the next save would store it
+    suspend fun saveFeature(feature: String, set: (Boolean) -> Unit): Boolean {
+        if (execKsud("feature save", true)) return true
+        set(getFeaturePersistValue(feature) == 1L)
+        return false
     }
 
     fun install() {

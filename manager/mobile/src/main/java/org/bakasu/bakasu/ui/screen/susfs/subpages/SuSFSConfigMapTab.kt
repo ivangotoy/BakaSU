@@ -65,7 +65,7 @@ fun SusMapTab(
     val subtypes = listOf(subtypeSusMap)
 
     RegisterSuSFSRefresh(onRegisterRefresh) { config, _ ->
-        entries = config.sus_map
+        config?.let { entries = it.sus_map }
     }
 
     LaunchedEffect(showManualAdd) {

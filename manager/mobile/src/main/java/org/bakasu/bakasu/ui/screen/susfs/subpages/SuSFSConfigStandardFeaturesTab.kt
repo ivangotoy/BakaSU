@@ -135,6 +135,8 @@ fun StandardFeaturesTab(
     }
 
     RegisterSuSFSRefresh(onRegisterRefresh) { config, _ ->
+        hasLoadedConfig = config != null
+        if (config == null) return@RegisterSuSFSRefresh
         isLoading = true
         try {
             loggingEnabled = config.logging
@@ -143,7 +145,6 @@ fun StandardFeaturesTab(
             unameVersion = config.uname.version
             unameRelease = config.uname.release
             cmdlineOrBootconfig = config.cmdline_or_bootconfig
-            hasLoadedConfig = true
         } finally {
             isLoading = false
         }

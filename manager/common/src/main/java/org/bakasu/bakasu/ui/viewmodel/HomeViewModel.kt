@@ -114,7 +114,9 @@ class HomeViewModel(
     fun refreshData(refreshUI: Boolean = false): Job {
         if (!refreshUI) {
             refreshJob?.takeIf(Job::isActive)?.let { return it }
-            if (uiState.value.isInitialDataLoaded) return completedJob()
+            if (uiState.value.isInitialDataLoaded) {
+                return if (uiState.value.systemInfo.susfsEnabled) completedJob() else retrySuSFSStatus()
+            }
         }
         refreshManagerUpdates(force = refreshUI)
         return viewModelScope.launch {
@@ -175,6 +177,23 @@ class HomeViewModel(
             }
         }.also { refreshJob = it }
     }
+
+    // SuSFS also looks missing when its status could not be read
+    private fun retrySuSFSStatus(): Job = viewModelScope.launch {
+        val susfsInfo = getSuSFSStatus()
+        if (!susfsInfo.enabled) return@launch
+        homeStateRepository.update {
+            it.copy(
+                systemInfo = it.systemInfo.copy(
+                    susfsEnabled = true,
+                    susfsVersionSupported = true,
+                    susfsVersion = susfsInfo.version,
+                    susfsFeatures = susfsInfo.enabledFeatures,
+                ),
+            )
+        }
+    }.also { refreshJob = it }
+
     fun handleSimpleModeChange(enabled: Boolean) {
         updatePreferences { it.copy(simpleMode = enabled) }
         applyUserSettings()
