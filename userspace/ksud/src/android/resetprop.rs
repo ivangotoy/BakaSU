@@ -1,4 +1,5 @@
 use std::{
+    ffi::OsString,
     fmt,
     fs::File,
     io::{BufRead, BufReader},
@@ -111,7 +112,7 @@ struct ResetPropParser {
 /// Entry point for resetprop multicall.
 ///
 /// `args` should include argv[0] (the program name).
-pub fn run_from_args(args: &[String]) -> Result<()> {
+pub fn run_from_args(args: &[OsString]) -> Result<()> {
     let parser = match ResetPropParser::try_parse_from(args) {
         Ok(cli) => cli,
         Err(err) => {
