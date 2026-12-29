@@ -552,6 +552,7 @@
     <string name="susfs_backup_import_success">Config importado correctamente</string>
     <string name="susfs_backup_export_failed">No se pudo exportar config</string>
     <string name="susfs_backup_import_failed">No fue posible importar config</string>
+    <string name="susfs_backup_import_left_out">No se importaron estos valores porque no se pueden aplicar</string>
     <string name="susfs_backup_import_confirm_title">Confirmar Importación</string>
     <string name="susfs_backup_import_confirm_message">Esto sobrescribirá la configuración SuSFS actual. ¿Continúo?</string>
     <string name="susfs_backup_import_label">Importar</string>
