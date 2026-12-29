@@ -224,11 +224,11 @@ private fun ModuleWebView(state: WebUIState, onFinish: () -> Unit, onBackChanged
 private fun HandleWebUIEvent(state: WebUIState) {
     val fileLauncher = rememberDocumentLauncher(state::handleFileChooserResult)
     val event = state.uiEvent
-    if (event is WebUIEvent.ShowFileChooser) {
-        LaunchedEffect(event) {
-            runCatching { fileLauncher(event.intent) }.onFailure { state.onFileChooserResult(null) }
+    val fileChooserIntent = state.fileChooserIntent
+    if (fileChooserIntent != null && event !is WebUIEvent.Close) {
+        LaunchedEffect(fileChooserIntent) {
+            runCatching { fileLauncher(fileChooserIntent) }.onFailure { state.onFileChooserResult(null) }
         }
-        return
     }
     val message = when (event) {
         is WebUIEvent.ShowAlert -> event.message
