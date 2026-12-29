@@ -229,10 +229,33 @@ mod android {
         Ok(())
     }
 
+    /// The sha1 of the stock backup that the patched image on `partition` names.
+    fn named_backup(partition: &PathBuf) -> Result<String> {
+        let data = super::map_file(partition)?;
+        let image = super::parse_boot_image(&data)?;
+        let ramdisk = image.get_blocks().get_ramdisk().context("no ramdisk")?;
+        let (cpio, _) = super::extract_ramdisk(ramdisk)?;
+        let sha1 = cpio
+            .entry_by_name(BACKUP_FILENAME)
+            .and_then(CpioEntry::data)
+            .context("no backup info")?;
+        Ok(std::str::from_utf8(sha1)?.trim().to_owned())
+    }
+
+    /// Removes the backups that neither `sha1` nor the image on any boot partition names.
     pub(super) fn clean_backup(sha1: &str) -> Result<()> {
         println!("- Clean up backup");
-        let backup_name = format!("{KSU_BACKUP_FILE_PREFIX}{sha1}");
+        let mut needed = vec![format!("{KSU_BACKUP_FILE_PREFIX}{sha1}")];
         let dir = std::fs::read_dir(KSU_BACKUP_DIR)?;
+        for name in ["boot", "init_boot", "vendor_boot"] {
+            for slot in ["", "_a", "_b"] {
+                let partition = PathBuf::from(format!("/dev/block/by-name/{name}{slot}"));
+                // an image that cannot be read here cannot be restored from a backup either
+                if let Ok(sha1) = named_backup(&partition) {
+                    needed.push(format!("{KSU_BACKUP_FILE_PREFIX}{sha1}"));
+                }
+            }
+        }
         for entry in dir.flatten() {
             let path = entry.path();
             if !path.is_file() {
@@ -240,7 +263,7 @@ mod android {
             }
             if let Some(name) = path.file_name() {
                 let name = name.to_string_lossy().to_string();
-                if name != backup_name
+                if !needed.contains(&name)
                     && name.starts_with(KSU_BACKUP_FILE_PREFIX)
                     && std::fs::remove_file(path).is_ok()
                 {
@@ -501,6 +524,14 @@ fn parse_kmi_from_boot(image: &PathBuf) -> Result<String> {
 /// For vendor boot, prefer the `init_boot` ramdisk entry over the one with empty name,
 /// matching the original magiskboot lookup order (init_boot.cpio before ramdisk.cpio).
 fn extract_ramdisk(ramdisk_image: &RamdiskImage) -> Result<(Cpio, Option<usize>)> {
+    // android-bootimg panics when it is asked to unpack LZO
+    let ensure_not_lzo = |data: &[u8]| -> Result<()> {
+        ensure!(
+            !data.starts_with(b"\x89LZO"),
+            "LZO ramdisk is not supported"
+        );
+        Ok(())
+    };
     if ramdisk_image.is_vendor_ramdisk() {
         let (pos, target) = ramdisk_image
             .iter_vendor_ramdisk()
@@ -513,6 +544,7 @@ fn extract_ramdisk(ramdisk_image: &RamdiskImage) -> Result<(Cpio, Option<usize>)
                     .find(|e| e.1.get_name_raw() == b"")
             })
             .ok_or_else(|| anyhow!("No suitable vendor ramdisk entry found"))?;
+        ensure_not_lzo(target.get_data())?;
         let mut buf = Vec::<u8>::new();
         target.dump(&mut buf, false)?;
         Ok((Cpio::load_from_data(&buf)?, Some(pos)))
@@ -527,6 +559,7 @@ fn extract_ramdisk(ramdisk_image: &RamdiskImage) -> Result<(Cpio, Option<usize>)
                 data = part.into_inner();
             }
         } else {
+            ensure_not_lzo(data)?;
             ramdisk_image.dump(&mut buf, false)?;
         }
         Ok((Cpio::load_from_data(&buf)?, None))
@@ -1128,11 +1161,11 @@ pub fn patch(args: BootPatchArgs) -> Result<()> {
 
         if should_write_output {
             let output_dir = out.map_or_else(std::env::current_dir, Ok)?;
-            let name = out_name.unwrap_or_else(|| {
-                let now = chrono::Utc::now();
-                format!("kernelsu_patched_{}.img", now.format("%Y%m%d_%H%M%S"))
-            });
-            let output_image = output_dir.join(name);
+            let output_image = match out_name {
+                Some(name) => output_dir.join(name),
+                None => create_default_output(&output_dir, "kernelsu_patched")
+                    .context("write out new boot failed")?,
+            };
             write_output_image(&output_image, &new_boot_bytes)
                 .context("write out new boot failed")?;
             println!("- Output file is written to");
@@ -1249,7 +1282,10 @@ pub fn restore(args: BootRestoreArgs) -> Result<()> {
         } else {
             println!("- Warning: no backup {} found!", backup_path.display());
         }
-        if let Err(e) = clean_backup(sha) {
+        // an image file says nothing about the backups that are still needed
+        if !(image_supplied && boot_image_file.is_file())
+            && let Err(e) = clean_backup(sha)
+        {
             println!("- Warning: Cleanup backup image failed: {e}");
         }
     } else {
@@ -1298,11 +1334,11 @@ pub fn restore(args: BootRestoreArgs) -> Result<()> {
 
     if should_write_output {
         let output_dir = out.map_or_else(std::env::current_dir, Ok)?;
-        let name = out_name.unwrap_or_else(|| {
-            let now = chrono::Utc::now();
-            format!("kernelsu_restore_{}.img", now.format("%Y%m%d_%H%M%S"))
-        });
-        let output_image = output_dir.join(name);
+        let output_image = match out_name {
+            Some(name) => output_dir.join(name),
+            None => create_default_output(&output_dir, "kernelsu_restore")
+                .context("copy out new boot failed")?,
+        };
         write_output_image(&output_image, &new_boot_bytes).context("copy out new boot failed")?;
         println!("- Output file is written to");
         println!("- {}", output_image.display().to_string().trim_matches('"'));
@@ -1432,6 +1468,22 @@ fn repack_with_ramdisk(
         update_v2_header(&mut data, cmdline)?;
     }
     Ok(data)
+}
+
+/// Create the file for an image whose name was not given. The name holds whole seconds only: when
+/// it is in use, a number is added.
+fn create_default_output(dir: &std::path::Path, kind: &str) -> std::io::Result<PathBuf> {
+    let name = format!("{kind}_{}", chrono::Utc::now().format("%Y%m%d_%H%M%S"));
+    let mut path = dir.join(format!("{name}.img"));
+    let mut n = 0;
+    while let Err(e) = File::create_new(&path) {
+        if e.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(e);
+        }
+        n += 1;
+        path = dir.join(format!("{name}_{n}.img"));
+    }
+    Ok(path)
 }
 
 /// Write an output image; a failed (e.g. short) write removes the partial file instead of
@@ -1774,26 +1826,82 @@ mod tests {
         args: super::BootRestoreArgs,
     }
 
-    /// Runs boot-patch or boot-restore on an image file; None when it is refused.
-    fn run_on_file(command: &str, image: &[u8]) -> Option<Vec<u8>> {
+    /// Runs boot-patch or boot-restore on an image file with these output options.
+    fn run_command(command: &str, image: &[u8], output: &[&str]) -> anyhow::Result<()> {
         use clap::Parser;
         let dir = tempfile::tempdir().unwrap();
         let file = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
         std::fs::write(file("boot.img"), image).unwrap();
         std::fs::write(file("module.ko"), [b'm'; AVB_PAGE]).unwrap();
         std::fs::write(file("ksuinit"), b"Hello, KernelSU!").unwrap();
-        let (boot, out) = (file("boot.img"), file(""));
-        let mut args = vec![command, "-b", &boot, "-o", &out, "--out-name", "new.img"];
+        let boot = file("boot.img");
+        let mut args = vec![command, "-b", &boot];
+        args.extend(output);
         let (module, init) = (file("module.ko"), file("ksuinit"));
-        let result = if command == "boot-patch" {
+        if command == "boot-patch" {
             args.extend(["-m", &module, "-i", &init]);
             super::patch(PatchCommand::parse_from(args).args)
         } else {
             super::restore(RestoreCommand::parse_from(args).args)
-        };
-        let output = std::fs::read(file("new.img")).ok();
+        }
+    }
+
+    /// Runs boot-patch or boot-restore on an image file; None when it is refused.
+    fn run_on_file(command: &str, image: &[u8]) -> Option<Vec<u8>> {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().to_str().unwrap();
+        let result = run_command(command, image, &["-o", out, "--out-name", "new.img"]);
+        let output = std::fs::read(dir.path().join("new.img")).ok();
         assert_eq!(result.is_ok(), output.is_some());
         output
+    }
+
+    #[test]
+    fn default_output_name_in_use_is_not_written_over() {
+        let stock = unsigned_v4_image(1);
+        let patched = run_on_file("boot-patch", &stock).unwrap();
+        for (command, name, image) in [
+            ("boot-patch", "kernelsu_patched", &stock),
+            ("boot-restore", "kernelsu_restore", &patched),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            // the names of this minute are taken by images of earlier runs
+            let now = chrono::Utc::now();
+            let earlier: Vec<_> = (0..60)
+                .map(|second| {
+                    let time = now + std::time::Duration::from_secs(second);
+                    let name = format!("{name}_{}.img", time.format("%Y%m%d_%H%M%S"));
+                    dir.path().join(name)
+                })
+                .collect();
+            for path in &earlier {
+                std::fs::write(path, b"earlier image").unwrap();
+            }
+            let result = run_command(command, image, &["-o", dir.path().to_str().unwrap()]);
+            for path in &earlier {
+                let kept = std::fs::read(path).unwrap() == b"earlier image";
+                assert!(kept, "{command} wrote over {}", path.display());
+            }
+            // a run that reports success leaves a file of its own
+            let files = std::fs::read_dir(dir.path()).unwrap().count();
+            assert_eq!(files, earlier.len() + usize::from(result.is_ok()));
+        }
+    }
+
+    #[test]
+    fn given_output_name_replaces_the_file() {
+        let stock = unsigned_v4_image(1);
+        let patched = run_on_file("boot-patch", &stock).unwrap();
+        for (command, image) in [("boot-patch", &stock), ("boot-restore", &patched)] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("my.img");
+            // longer than the new image: nothing of it may be left at the end
+            std::fs::write(&path, vec![b'x'; PARTITION]).unwrap();
+            let out = dir.path().to_str().unwrap();
+            run_command(command, image, &["-o", out, "--out-name", "my.img"]).unwrap();
+            assert!(std::fs::read(&path).ok() == run_on_file(command, image));
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
     }
 
     const AVB_PAGE: usize = 4096;
