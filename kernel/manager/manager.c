@@ -51,6 +51,24 @@ bool is_manager(void)
     return ksu_is_manager_uid(ksu_get_uid_t(current_uid()));
 }
 
+void ksu_mark_manager(u32 uid)
+{
+    u16 appid = uid % PER_USER_RANGE;
+    bool changed;
+
+    mutex_lock(&ksu_uid_policy_mutex);
+    // look again: it may have been unregistered while this waited for the mutex
+    changed = ksu_last_manager_appid != appid && ksu_is_manager_appid(appid);
+    if (changed) {
+        WRITE_ONCE(ksu_last_manager_appid, appid);
+        ksu_uid_policy_changed();
+    }
+    mutex_unlock(&ksu_uid_policy_mutex);
+
+    if (changed)
+        ksu_uid_policy_notify();
+}
+
 void ksu_register_manager(u32 uid, u8 signature_index, int scan)
 {
     struct ksu_manager_node *node, *pos;
