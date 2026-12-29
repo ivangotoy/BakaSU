@@ -1,9 +1,11 @@
 use crate::android::susfs::{
+    api::features::validate,
     config::model::{Config, OpenRedirectItem, SusKstatItem, SusKstatStatically, SusPathItem},
     enums::{SusKstatType, UidScheme},
     macros::ensure_path_exists,
 };
 use anyhow::Result;
+use std::{mem::take, path::Path};
 
 impl Config {
     pub fn set_priority_uid_filter(&mut self, apps: &str) -> Result<&mut Self> {
@@ -36,6 +38,7 @@ impl Config {
     pub fn set_cmdline_or_bootconfig(&mut self, path: &str) -> Result<&mut Self> {
         if !path.is_empty() {
             ensure_path_exists!(path);
+            validate::validate_cmdline_or_bootconfig(path)?;
         }
         self.cmdline_or_bootconfig = path.to_string();
         Ok(self)
@@ -57,6 +60,7 @@ impl Config {
     }
 
     pub fn set_uname(&mut self, release: &str, version: &str) -> Result<&mut Self> {
+        validate::validate_uname(release, version)?;
         self.uname.version = version.to_string();
         self.uname.release = release.to_string();
 
@@ -65,6 +69,7 @@ impl Config {
 
     pub fn add_sus_path(&mut self, path: &str, is_loop: bool) -> Result<&mut Self> {
         ensure_path_exists!(path);
+        validate::validate_path(path)?;
         self.sus_path.replace(SusPathItem {
             path: path.to_string(),
             is_loop,
@@ -79,6 +84,7 @@ impl Config {
 
     pub fn add_sus_kstat(&mut self, path: &str, full_clone: bool) -> Result<&mut Self> {
         ensure_path_exists!(path);
+        validate::validate_path(path)?;
         self.sus_kstat.replace(SusKstatItem {
             path: path.to_string(),
             spoof_type: if full_clone {
@@ -109,6 +115,7 @@ impl Config {
         blksize: Option<i64>,
     ) -> Result<&mut Self> {
         ensure_path_exists!(path);
+        validate::validate_path(path)?;
         self.sus_kstat.replace(SusKstatItem {
             path: path.to_string(),
             spoof_type: SusKstatType::Statically,
@@ -143,6 +150,8 @@ impl Config {
     ) -> Result<&mut Self> {
         ensure_path_exists!(target_path);
         ensure_path_exists!(redirected_path);
+        validate::validate_open_redirect_path(target_path)?;
+        validate::validate_open_redirect_path(redirected_path)?;
         self.open_redirect.replace(OpenRedirectItem {
             target_path: target_path.to_string(),
             redirected_path: redirected_path.to_string(),
@@ -158,6 +167,7 @@ impl Config {
 
     pub fn add_sus_map(&mut self, path: &str) -> Result<&mut Self> {
         ensure_path_exists!(path);
+        validate::validate_path(path)?;
         self.sus_map.insert(path.to_string());
         Ok(self)
     }
@@ -165,5 +175,114 @@ impl Config {
     pub fn remove_sus_map(&mut self, path: &str) -> &mut Self {
         self.sus_map.remove(path);
         self
+    }
+
+    /// For a config that comes from outside: leaves out what no start could apply, so that it does
+    /// not cost the other settings. Returns what was left out.
+    pub fn drop_unusable(&mut self) -> Vec<anyhow::Error> {
+        let mut dropped = Vec::new();
+        let mut usable = |path: &mut String, check: fn(&str) -> Result<()>| {
+            // earlier versions saved relative paths; the starts run in `/`
+            let from_root = format!("/{path}");
+            if !path.is_empty() && !path.starts_with('/') && Path::new(&from_root).exists() {
+                *path = from_root;
+            }
+            check(path)
+                .map_err(|e| dropped.push(e.context(path.clone())))
+                .is_ok()
+        };
+
+        if !usable(
+            &mut self.cmdline_or_bootconfig,
+            validate::validate_cmdline_or_bootconfig,
+        ) {
+            self.cmdline_or_bootconfig.clear();
+        }
+        self.sus_path = take(&mut self.sus_path)
+            .into_iter()
+            .filter_map(|mut i| usable(&mut i.path, validate::validate_path).then_some(i))
+            .collect();
+        self.sus_kstat = take(&mut self.sus_kstat)
+            .into_iter()
+            .filter_map(|mut i| usable(&mut i.path, validate::validate_path).then_some(i))
+            .collect();
+        self.sus_map = take(&mut self.sus_map)
+            .into_iter()
+            .filter_map(|mut path| usable(&mut path, validate::validate_path).then_some(path))
+            .collect();
+        let redirect = validate::validate_open_redirect_path;
+        self.open_redirect = take(&mut self.open_redirect)
+            .into_iter()
+            .filter_map(|mut i| {
+                (usable(&mut i.target_path, redirect) && usable(&mut i.redirected_path, redirect))
+                    .then_some(i)
+            })
+            .collect();
+        if let Err(e) = validate::validate_uname(&self.uname.release, &self.uname.version) {
+            dropped.push(e.context("uname"));
+            self.uname = Self::default().uname;
+        }
+        dropped
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Config;
+    use std::fs;
+
+    // the kernel takes 64 bytes for each field, whatever the letters
+    #[test]
+    fn accepts_a_uname_that_just_fits() {
+        for value in ["default".to_string(), "a".repeat(64), "é".repeat(32)] {
+            let mut config = Config::default();
+            assert!(config.set_uname(&value, &value).is_ok(), "{value}");
+            assert_eq!(config.uname.release, value);
+            assert_eq!(config.uname.version, value);
+        }
+    }
+
+    #[test]
+    fn accepts_a_cmdline_file_that_just_fits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cmdline");
+        fs::write(&path, vec![b'c'; 8191]).unwrap();
+        let path = path.to_str().unwrap();
+
+        let mut config = Config::default();
+        assert!(config.set_cmdline_or_bootconfig(path).is_ok());
+        assert_eq!(config.cmdline_or_bootconfig, path);
+        assert!(config.set_cmdline_or_bootconfig("").is_ok());
+        assert_eq!(config.cmdline_or_bootconfig, "");
+    }
+
+    #[test]
+    fn leaves_only_unusable_values_out_of_a_config_from_outside() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        fs::write(&file, "").unwrap();
+        let file = file.to_str().unwrap();
+        let long = format!("/{}", "x".repeat(300));
+
+        let mut config = Config::default();
+        config.logging = true;
+        config.uname.release = "a".repeat(65);
+        config.cmdline_or_bootconfig = "no/such/file".to_string();
+        // saved in `/`, where the starts run too
+        config.sus_map.insert(file[1..].to_string());
+        config.sus_map.insert("/not/there/now".to_string());
+        config.sus_map.insert(long.clone());
+        config.sus_map.insert(String::new());
+
+        let dropped = config.drop_unusable();
+
+        assert_eq!(dropped.len(), 4, "{dropped:?}");
+        assert!(dropped.iter().any(|e| format!("{e:#}").contains(&long)));
+        assert!(config.logging);
+        assert_eq!(config.uname.release, "default");
+        assert_eq!(config.cmdline_or_bootconfig, "");
+        let kept = [file.to_string(), "/not/there/now".to_string()];
+        assert_eq!(config.sus_map, kept.into());
+        assert!(config.drop_unusable().is_empty());
     }
 }

@@ -315,6 +315,7 @@
     <string name="susfs_backup_import">إستيراد الإعدادات</string>
     <string name="susfs_backup_import_confirm_title">أكد الإستيراد</string>
     <string name="susfs_backup_import_failed">فشل في إستيراد الإعدادات</string>
+    <string name="susfs_backup_import_left_out">لم تُستورد هذه القيم لأنه لا يمكن تطبيقها</string>
     <string name="susfs_backup_import_label">إستيراد</string>
     <string name="susfs_backup_import_success">إستيراد الإعدادات نجح</string>
     <string name="susfs_backup_restore_default">استعادة الإعدادات الافتراضية</string>

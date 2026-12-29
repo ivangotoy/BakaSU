@@ -466,6 +466,7 @@
     <string name="susfs_backup_import_success">Yapılandırma başarıyla içe aktarıldı</string>
     <string name="susfs_backup_export_failed">Yapılandırma dosyası dışa aktarılamadı</string>
     <string name="susfs_backup_import_failed">Yapılandırma dosyası içe aktarılamadı</string>
+    <string name="susfs_backup_import_left_out">Bu değerler uygulanamadığı için içe aktarılmadı</string>
     <string name="susfs_backup_import_confirm_title">İçe Aktarımı Onayla</string>
     <string name="susfs_backup_import_confirm_message">Bu işlem, mevcut SuSFS yapılandırmasının üzerine yazacaktır. Devam etmek istiyor musunuz?</string>
     <string name="susfs_backup_import_label">İçe Aktar</string>

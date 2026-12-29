@@ -71,3 +71,58 @@ impl Config {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Config;
+    use std::fs;
+
+    const SAVED: &str = r#"{
+        "version": 2,
+        "cmdline_or_bootconfig": "",
+        "avc_log_spoofing": false,
+        "logging": true,
+        "hide_sus_mnts_for_non_su_procs": false,
+        "uname": {"version": "default", "release": "RELEASE"},
+        "sus_path": [],
+        "sus_kstat": [{"path": "file", "spoof_type": "Normal", "statically": null}],
+        "open_redirect": [],
+        "sus_map": ["/system/lib64/libc.so"]
+    }"#;
+
+    // an earlier version saved values that cannot be applied: they must not cost the other settings
+    #[test]
+    fn reads_saved_values_that_cannot_be_applied() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("susfs.json");
+        let release = "a".repeat(65);
+        fs::write(&path, SAVED.replace("RELEASE", &release)).unwrap();
+
+        let config = Config::read_from(&path).unwrap();
+
+        assert_eq!(config.uname.release, release);
+        assert!(config.sus_kstat.contains("file"));
+        assert!(config.sus_map.contains("/system/lib64/libc.so"));
+        assert!(config.logging);
+        // fields that came later
+        assert!(config.enabled);
+        assert!(config.priority_uid_filter.is_empty() && config.sus_path_uid_filter.is_empty());
+    }
+
+    #[test]
+    fn refuses_a_damaged_or_incompatible_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("susfs.json");
+        assert!(Config::read_from(&path).is_err());
+
+        for damaged in [
+            "",
+            &SAVED[..SAVED.len() / 2],
+            &SAVED[..SAVED.len() - 1],
+            &SAVED.replace("\"version\": 2", "\"version\": 1"),
+        ] {
+            fs::write(&path, damaged).unwrap();
+            assert!(Config::read_from(&path).is_err(), "{damaged}");
+        }
+    }
+}

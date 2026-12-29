@@ -1,8 +1,11 @@
-use std::os::unix::process::CommandExt;
+use std::os::unix::{
+    ffi::{OsStrExt, OsStringExt},
+    process::CommandExt,
+};
 use std::{
     cmp::Ordering,
     env,
-    ffi::{CStr, CString},
+    ffi::{CStr, CString, OsStr, OsString},
     io,
     path::PathBuf,
     process::Command,
@@ -76,8 +79,8 @@ fn resolve_uid(user: &str) -> Result<u32> {
         .map_err(|_| anyhow::anyhow!("Unknown user: {user}"))
 }
 
-fn set_selinux_context(context: &str) -> Result<()> {
-    std::fs::write("/proc/thread-self/attr/current", context)?;
+fn set_selinux_context(context: &OsStr) -> Result<()> {
+    std::fs::write("/proc/thread-self/attr/current", context.as_bytes())?;
     Ok(())
 }
 
@@ -112,6 +115,16 @@ fn wrap_tty(fd: c_int) {
     }
 }
 
+// getopts only takes valid UTF-8, arguments may hold any bytes: while they are
+// parsed, each byte is the char of the same value.
+fn arg_to_chars(arg: OsString) -> String {
+    arg.into_vec().into_iter().map(char::from).collect()
+}
+
+fn chars_to_arg(chars: &str) -> OsString {
+    OsString::from_vec(chars.chars().map(|c| c as u8).collect())
+}
+
 #[allow(clippy::similar_names)]
 pub fn root_shell() -> Result<()> {
     // The kernel has already applied the selected root profile.
@@ -121,24 +134,25 @@ pub fn root_shell() -> Result<()> {
     // not leak into the target shell. Claim it before handling any arguments.
     ksucalls::claim_inherited_driver_fd().context("claim inherited KernelSU driver fd")?;
 
-    let env_args: Vec<String> = env::args().collect();
-    let program = env_args[0].clone();
-    let mut executable: Option<String> = None;
-    let mut exec_args: Option<Vec<String>> = None;
+    let os_args: Vec<OsString> = env::args_os().collect();
+    let env_args: Vec<String> = os_args.iter().cloned().map(arg_to_chars).collect();
+    let program = os_args[0].to_string_lossy();
+    let mut executable: Option<OsString> = None;
+    let mut exec_args: Option<Vec<OsString>> = None;
     let first_option_c = env_args
         .iter()
-        .position(|arg| arg == "-c")
+        .position(|arg| arg == "-c" || arg == "--command")
         .unwrap_or(usize::MAX);
     let first_non_option = env_args
         .windows(3)
         .position(|arg| {
             !arg[1].starts_with('-')
                 && !arg[2].starts_with('-')
-                && !(arg[0].starts_with("-g")
-                    || arg[0].starts_with("-G")
-                    || arg[0].starts_with("-s")
-                    || arg[0].starts_with("-Z")
-                    || arg[0].starts_with("-z")
+                && !(arg[0] == "-g"
+                    || arg[0] == "-G"
+                    || arg[0] == "-s"
+                    || arg[0] == "-Z"
+                    || arg[0] == "-z"
                     || arg[0] == "--group"
                     || arg[0] == "--supp-group"
                     || arg[0] == "--shell"
@@ -149,8 +163,8 @@ pub fn root_shell() -> Result<()> {
     let args = match first_non_option.cmp(&first_option_c) {
         Ordering::Equal => env_args,
         Ordering::Less => {
-            executable = Some(env_args[first_non_option + 1].clone());
-            exec_args = Some(env_args[first_non_option + 2..].to_vec());
+            executable = Some(os_args[first_non_option + 1].clone());
+            exec_args = Some(os_args[first_non_option + 2..].to_vec());
             env_args[..=first_non_option].to_vec()
         }
         Ordering::Greater => {
@@ -225,7 +239,7 @@ pub fn root_shell() -> Result<()> {
     let matches = match opts.parse(&args[1..]) {
         Result::Ok(m) => m,
         Err(f) => {
-            println!("{f}");
+            println!("{}", chars_to_arg(&f.to_string()).display());
             print_usage(&program, &opts);
             std::process::exit(-1);
         }
@@ -248,24 +262,30 @@ pub fn root_shell() -> Result<()> {
 
     let shell = matches
         .opt_str("s")
-        .unwrap_or_else(|| "/system/bin/sh".to_string());
+        .map_or_else(|| "/system/bin/sh".into(), |s| chars_to_arg(&s));
     let mut is_login = matches.opt_present("l");
     let preserve_env = matches.opt_present("p");
     let mount_master = matches.opt_present("M");
     let use_fd_wrapper = !matches.opt_present("W");
     let ksu_no_new_privs = matches.opt_present("ksu-no-new-privs");
-    let selinux_context = matches.opt_str("Z");
+    let selinux_context = matches.opt_str("Z").map(|c| chars_to_arg(&c));
 
     let groups = matches
         .opt_strs("G")
         .into_iter()
-        .map(|g| g.parse::<u32>().map_err(|_| anyhow!("Invalid GID: {g}")))
+        .map(|g| {
+            g.parse::<u32>()
+                .map_err(|_| anyhow!("Invalid GID: {}", chars_to_arg(&g).display()))
+        })
         .collect::<Result<Vec<_>, _>>()?;
 
     // if -g provided, use it.
     let mut gid = matches
         .opt_str("g")
-        .map(|g| g.parse::<u32>().map_err(|_| anyhow!("Invalid GID: {g}")))
+        .map(|g| {
+            g.parse::<u32>()
+                .map_err(|_| anyhow!("Invalid GID: {}", chars_to_arg(&g).display()))
+        })
         .transpose()?;
 
     // otherwise, use the first gid of groups.
@@ -277,7 +297,7 @@ pub fn root_shell() -> Result<()> {
     let args = exec_args.unwrap_or_else(|| {
         matches
             .opt_str("c")
-            .map(|cmd| vec!["-c".to_string(), cmd])
+            .map(|cmd| vec!["-c".into(), chars_to_arg(&cmd)])
             .unwrap_or_default()
     });
 
@@ -291,7 +311,8 @@ pub fn root_shell() -> Result<()> {
 
     // use current uid if no user specified, these has been done in kernel!
     let uid = if free_idx < matches.free.len() {
-        resolve_uid(&matches.free[free_idx])?
+        let user = chars_to_arg(&matches.free[free_idx]);
+        resolve_uid(user.to_str().context("Invalid user")?)?
     } else {
         getuid().as_raw()
     };
@@ -300,7 +321,7 @@ pub fn root_shell() -> Result<()> {
     let gid = gid.unwrap_or(uid);
     let executable = executable.as_ref().unwrap_or(&shell);
     // https://github.com/topjohnwu/Magisk/blob/master/native/src/su/su_daemon.cpp#L408
-    let arg0 = if is_login { "-" } else { executable };
+    let arg0: &OsStr = if is_login { "-".as_ref() } else { executable };
 
     let mut command = Command::new(executable);
 
@@ -360,7 +381,8 @@ pub fn root_shell() -> Result<()> {
         set_identity(uid, gid, &groups)?;
     }
     if let Some(context) = selinux_context.as_deref() {
-        set_selinux_context(context).with_context(|| format!("setcontext {context}"))?;
+        set_selinux_context(context)
+            .with_context(|| format!("setcontext {}", context.display()))?;
     }
     Err(command.exec().into())
 }

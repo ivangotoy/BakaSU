@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.twotone.Info
 import androidx.compose.material.icons.twotone.RestartAlt
@@ -34,6 +36,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import org.bakasu.bakasu.R
 import org.bakasu.bakasu.domain.model.SuSFSStatusInfo
@@ -150,6 +153,7 @@ fun BackupRestoreSection(
     onConfigRestored: () -> Unit,
 ) {
     val configHelper = koinViewModel<SuSFSViewModel>()
+    val state by configHelper.state.collectAsStateWithLifecycle()
     val snackbarHost = LocalSnackbarHost.current
     val scope = rememberCoroutineScope()
 
@@ -226,6 +230,20 @@ fun BackupRestoreSection(
                 onConfigRestored = onConfigRestored,
             )
         }
+    }
+
+    if (state.importLeftOut.isNotEmpty()) {
+        val dismiss = { configHelper.dispatch(SuSFSUiAction.DismissImportLeftOut) }
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text(stringResource(R.string.susfs_backup_import_left_out)) },
+            text = {
+                Text(state.importLeftOut.joinToString("\n"), Modifier.verticalScroll(rememberScrollState()))
+            },
+            confirmButton = {
+                TextButton(onClick = dismiss) { Text(stringResource(R.string.close)) }
+            },
+        )
     }
 
     if (showImportConfirm) {

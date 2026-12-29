@@ -600,12 +600,12 @@ pub fn run() -> Result<()> {
     }
 
     if arg0.ends_with("resetprop") {
-        let all_args: Vec<String> = std::env::args().collect();
+        let all_args: Vec<_> = std::env::args_os().collect();
         return crate::android::resetprop::run_from_args(&all_args);
     }
 
     if arg0.ends_with("ksu_susfs") {
-        let all_args: Vec<String> = std::env::args().collect();
+        let all_args: Vec<_> = std::env::args_os().collect();
         return crate::android::susfs::cli::run_from_args(&all_args);
     }
 
