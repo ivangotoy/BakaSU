@@ -116,7 +116,8 @@ fun ModuleEvents() {
                     val moduleName = moduleViewModel.uiState.value.moduleList
                         .find { it.dirId == event.moduleId }
                         ?.name ?: event.moduleId
-                    makeText(context, failedUninstall.format(moduleName), LENGTH_SHORT).show()
+                    val message = if (event.removed) failedUninstall.format(moduleName) else operationFailedText
+                    makeText(context, message, LENGTH_SHORT).show()
                 }
             }
         }
