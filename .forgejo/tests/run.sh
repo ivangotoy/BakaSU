@@ -14,7 +14,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TREE="$(cd "${1:-$HERE/../..}" && pwd)"
 CI="$TREE/.forgejo/manager-ci.sh"
 W="$(mktemp -d)"
-trap 'chmod -R u+w "$W" 2>/dev/null; rm -rf "$W"' EXIT
+trap 'chmod -R u+rwx "$W" 2>/dev/null; rm -rf "$W"' EXIT
 REAL_GIT="$(command -v git)"
 # the interpreter itself, not a wrapper on PATH that may need the HOME this script replaces
 REAL_PY="$(python3 -I -c 'import sys; print(sys.executable)')"
@@ -750,6 +750,62 @@ mkdir -p "$W/inst/bin" && printf '#!/bin/sh\nprintf "%%s\\n" "setfattr $*" >> "%
     > "$W/inst/replace.log" 2>&1
 check "installer: REPLACE entries become opaque directories (mark_replace defined)" \
     '[ -d "$W/inst/mod/system/app/X" ] && grep -qx "setfattr -n trusted.overlay.opaque -v y $W/inst/mod/system/app/X" "$W/inst/setfattr.log"'
+
+echo "--- ksud installer.sh: owner, mode and label of module files"
+IP="$(cd "$W/inst" && pwd -P)"
+# chown and chcon write down "<tool> <owner or label> <file it is set on>"; a label without "u:" is refused
+cat > "$W/inst/bin/chown" <<'EOF'
+#!/bin/bash
+what='' link=0
+for a in "$@"; do
+    case "$a" in
+    -*h*) link=1 ;;
+    -*) ;;
+    *) if [ -z "$what" ]; then what="$a"; else
+        [ "$link" = 1 ] || a="$(readlink -f -- "$a")"
+        case "${0##*/} $what" in "chcon u:"* | "chown "*) ;; *) exit 1 ;; esac
+        printf '%s %s %s\n' "${0##*/}" "$what" "$a" >> "${0%/*}/../perm.log"
+    fi ;;
+    esac
+done
+EOF
+chmod +x "$W/inst/bin/chown" && cp "$W/inst/bin/chown" "$W/inst/bin/chcon"
+iperm() { # iperm <shell text>: runs it with the functions of installer.sh; owners and labels go to perm.log
+    # shellcheck source=/dev/null
+    ( set +u; . "$INST"; PATH="$W/inst/bin:$PATH"; cd "$IP" && eval "$1" ) > "$W/inst/perm.out" 2>&1
+}
+pfile() { # pfile <mode> <path>: a file of that mode in $IP
+    mkdir -p "$(dirname "$IP/$2")" && : > "$IP/$2" && chmod "$1" "$IP/$2"
+}
+perm() { # perm <path>: "<mode> <owner> <label>" as set last, "-" for what was never set
+    printf '%s %s %s' "$(stat -c %a "$IP/$1" 2>/dev/null)" \
+        "$(P="$IP/$1" awk 'BEGIN { r = "-" } $1 == "chown" && substr($0, length($1 $2) + 3) == ENVIRON["P"] { r = $2 } END { print r }' "$W/inst/perm.log")" \
+        "$(P="$IP/$1" awk 'BEGIN { r = "-" } $1 == "chcon" && substr($0, length($1 $2) + 3) == ENVIRON["P"] { r = $2 } END { print r }' "$W/inst/perm.log")"
+}
+SYSCON=u:object_r:system_file:s0 VENCON=u:object_r:vendor_file:s0
+: > "$W/inst/perm.log"
+pfile 600 tree/a; pfile 777 tree/sub/b; pfile 600 ven/c; pfile 600 one; pfile 600 odd; pfile 600 beside
+chmod 700 "$IP/tree/sub"
+iperm 'set_perm_recursive "$IP/tree" 0 0 0755 0644; set_perm_recursive "$IP/ven" 0 2000 0755 0755 $VENCON; set_perm "$IP/one" 0 2000 0750'
+check "installer set_perm_recursive: folders and files get their modes, the owner and the system label" \
+    '[ "$(perm tree), $(perm tree/sub), $(perm tree/a), $(perm tree/sub/b)" = "755 0:0 $SYSCON, 755 0:0 $SYSCON, 644 0:0 $SYSCON, 644 0:0 $SYSCON" ]'
+check "installer set_perm_recursive: a given label is used" '[ "$(perm ven), $(perm ven/c)" = "755 0:2000 $VENCON, 755 0:2000 $VENCON" ]'
+check "installer set_perm: one file, nothing beside it" '[ "$(perm one), $(perm beside)" = "750 0:2000 $SYSCON, 600 - -" ]'
+check "installer set_perm: a refused label fails the call but owner and mode are set" \
+    '! iperm '\''set_perm "$IP/odd" 0 0 0755 0644'\'' && [ "$(perm odd)" = "755 0:0 -" ]'
+pfile 755 outside/tool; pfile 600 outside/dir/f; chmod 750 "$IP/outside/dir"; pfile 600 links/file
+ln -s "$IP/outside/tool" "$IP/links/tool"; ln -s ../outside/dir "$IP/links/dir"; ln -s nowhere "$IP/links/dangling"
+iperm 'set_perm_recursive "$IP/links" 0 0 0755 0644'
+check "installer set_perm_recursive: what the links of a module point to stays as it is" \
+    '[ "$(perm links/file), $(perm outside/tool), $(perm outside/dir), $(perm outside/dir/f)" = "644 0:0 $SYSCON, 755 - -, 750 - -, 600 - -" ]'
+pfile 600 "blank/My Font.ttf"; pfile 600 "blank/My Tones/a b.ogg"; chmod 700 "$IP/blank/My Tones"
+iperm 'set_perm_recursive "$IP/blank" 0 0 0755 0644'
+check "installer set_perm_recursive: names with blanks get mode, owner and label too" \
+    '[ "$(perm "blank/My Font.ttf"), $(perm "blank/My Tones"), $(perm "blank/My Tones/a b.ogg")" = "644 0:0 $SYSCON, 755 0:0 $SYSCON, 644 0:0 $SYSCON" ]'
+pfile 644 mod/system/app/Player/Player.apk; chmod 755 "$IP/mod/system/app/Player"
+iperm 'mark_replace "$IP/mod/system/app/Player"; mark_replace "$IP/mod/system/app/Bloat"'
+check "installer mark_replace: every app can open the replaced folder, only its owner writes to it" \
+    '[ "$(stat -c %a "$IP/mod/system/app/Player" "$IP/mod/system/app/Bloat" | tr "\n" " ")" = "755 755 " ]'
 
 echo "--- kernel/tools probes, evaluated by make against a made-up kernel source tree"
 KT="$TREE/kernel/tools" K="$W/ksrc"

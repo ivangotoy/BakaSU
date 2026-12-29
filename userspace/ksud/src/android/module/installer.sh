@@ -292,19 +292,26 @@ check_managed_features() {
 }
 
 set_perm() {
-  chown $2:$3 $1 || return 1
-  chmod $4 $1 || return 1
+  chown $2:$3 "$1" || return 1
+  chmod $4 "$1" || return 1
   local CON=$5
   [ -z $CON ] && CON=u:object_r:system_file:s0
-  chcon $CON $1 || return 1
+  chcon $CON "$1" || return 1
 }
 
 set_perm_recursive() {
-  find $1 -type d 2>/dev/null | while read dir; do
-    set_perm $dir $2 $3 $4 $6
+  find "$1" -type d 2>/dev/null | while IFS= read -r dir; do
+    set_perm "$dir" $2 $3 $4 $6
   done
-  find $1 -type f -o -type l 2>/dev/null | while read file; do
-    set_perm $file $2 $3 $5 $6
+  find "$1" -type f -o -type l 2>/dev/null | while IFS= read -r file; do
+    # follow a link only to a file of the module itself, never out of the module
+    if [ -L "$file" ]; then
+      case "$(readlink -f "$file")" in
+        "${MODPATH:-$1}"/*) [ -f "$file" ] || continue ;;
+        *) continue ;;
+      esac
+    fi
+    set_perm "$file" $2 $3 $5 $6
   done
 }
 
@@ -325,7 +332,7 @@ mark_replace() {
   # https://docs.kernel.org/filesystems/overlayfs.html#whiteouts-and-opaque-directories
   mkdir -p $1 2>/dev/null
   setfattr -n trusted.overlay.opaque -v y $1
-  chmod 644 $1
+  chmod 755 $1
 }
 
 request_size_check() {
