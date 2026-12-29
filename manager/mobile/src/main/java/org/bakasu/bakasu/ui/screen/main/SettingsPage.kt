@@ -187,10 +187,12 @@ fun SettingsPage(bottomPadding: Dp) {
             scope.launch(Dispatchers.IO) {
                 loadingDialog.show()
                 val message = try {
-                    val output = context.contentResolver.openOutputStream(uri)
+                    // made first: "wt" empties the picked file
+                    val report = generateBugreport()
+                    val output = context.contentResolver.openOutputStream(uri, "wt")
                         ?: error("Failed to open output stream for $uri")
                     output.use { out ->
-                        generateBugreport().inputStream().use { input ->
+                        report.inputStream().use { input ->
                             input.copyTo(out)
                         }
                     }
