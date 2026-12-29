@@ -80,7 +80,7 @@ the repository:
   An image published as an index of platforms is pinned by its linux/amd64 image manifest.
 - the signed APK's certificate is not the one above (`MANAGER_CERT_SIZE`,
   `MANAGER_CERT_SHA256` in `.forgejo/manager-ci.sh`), or is larger than the 1024 bytes the
-  kernel accepts.
+  kernel modules of earlier releases accept.
 
 ## Behaviour that differs from upstream
 
