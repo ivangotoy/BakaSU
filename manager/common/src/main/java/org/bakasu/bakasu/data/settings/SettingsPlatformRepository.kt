@@ -268,10 +268,12 @@ class SettingsPlatformRepository(
         settings.platform.update { it.copy(autoJailbreak = enabled) }
     }
 
-    private fun setAdbRoot(enabled: Boolean) {
-        if (ksuCliRepository.execKsud("feature set adb_root ${if (enabled) 1 else 0}", true)) {
+    private suspend fun setAdbRoot(enabled: Boolean) {
+        fun set(value: Boolean) = ksuCliRepository.execKsud("feature set adb_root ${if (value) 1 else 0}", true)
+        ksuCliRepository.changeFeature {
+            check(set(enabled))
+            check(ksuCliRepository.saveFeature("adb_root") { set(it) })
             ShellUtils.fastCmd("setprop ctl.restart adbd")
-            ksuCliRepository.execKsud("feature save", true)
         }
     }
 
