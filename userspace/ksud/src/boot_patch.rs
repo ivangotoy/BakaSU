@@ -2,17 +2,18 @@
 use std::os::unix::fs::PermissionsExt;
 use std::{
     fs::File,
-    io::{Cursor, Seek, SeekFrom},
+    io::{Cursor, Read, Seek, SeekFrom},
     path::PathBuf,
 };
 
 use android_bootimg::{
     cpio::{Cpio, CpioEntry},
-    layouts::BOOT_HEADER_V2,
+    layouts::{AvbFooter, BOOT_HEADER_V2},
     parser::{BootHeader, BootImage, BootImageVersion, RamdiskImage},
     patcher::BootImagePatchOption,
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use flate2::bufread::GzDecoder;
 use memmap2::{Mmap, MmapOptions};
 use regex_lite::Regex;
 
@@ -58,7 +59,7 @@ mod android {
     use rustix::process::getuid;
     use std::{
         fs::{File, OpenOptions},
-        io::Write,
+        io::{Seek, SeekFrom, Write},
         os::fd::AsRawFd,
         path::{Path, PathBuf},
         process::Command,
@@ -264,6 +265,16 @@ mod android {
                 bail!("Failed to set rw for {partition}: {}", *libc::__errno());
             }
         }
+        // a block device takes what fits before it reports that the rest does not
+        let size = blk
+            .seek(SeekFrom::End(0))
+            .with_context(|| format!("seek end of {partition}"))?;
+        ensure!(
+            data.len() as u64 <= size,
+            "new boot image ({} bytes) does not fit into {partition} ({size} bytes)",
+            data.len()
+        );
+        blk.rewind()?;
         blk.write_all(data).context("flash boot failed")?;
         blk.sync_all().context("sync boot failed")?;
         Ok(())
@@ -474,6 +485,11 @@ fn parse_kmi_from_boot(image: &PathBuf) -> Result<String> {
     let image = map_file(image)?;
     let bootimage = parse_boot_image(&image)?;
     if let Some(kernel) = bootimage.get_blocks().get_kernel() {
+        // android-bootimg panics when it is asked to unpack LZO
+        ensure!(
+            !kernel.get_data().starts_with(b"\x89LZO"),
+            "LZO kernel is not supported"
+        );
         let mut output = Vec::<u8>::new();
         kernel.dump(&mut output, false)?;
         parse_kmi(&output)
@@ -502,7 +518,17 @@ fn extract_ramdisk(ramdisk_image: &RamdiskImage) -> Result<(Cpio, Option<usize>)
         Ok((Cpio::load_from_data(&buf)?, Some(pos)))
     } else {
         let mut buf = Vec::<u8>::new();
-        ramdisk_image.dump(&mut buf, false)?;
+        let mut data = ramdisk_image.get_data();
+        if data.starts_with(b"\x1f\x8b") {
+            // android-bootimg fills a smaller --ramdisk result with zeros, but refuses to read them
+            while data.iter().any(|b| *b != 0) {
+                let mut part = GzDecoder::new(data);
+                part.read_to_end(&mut buf)?;
+                data = part.into_inner();
+            }
+        } else {
+            ramdisk_image.dump(&mut buf, false)?;
+        }
         Ok((Cpio::load_from_data(&buf)?, None))
     }
 }
@@ -520,6 +546,21 @@ fn v2_recovery_dtbo_offset(header: &BootHeader<'_>) -> u64 {
     sizes.into_iter().fold(page, |offset, size| {
         offset + u64::from(size).next_multiple_of(page)
     })
+}
+
+/// An image without AVB data flashed over a larger part of a signed one leaves the old footer at
+/// the end of the partition. android-bootimg refuses a footer that points to no vbmeta, so cut it
+/// off: like magiskboot, take the image as one without AVB.
+pub(crate) fn without_stale_avb_footer(data: &[u8]) -> &[u8] {
+    let Some((image, footer)) = data.split_last_chunk::<{ AvbFooter::SIZE }>() else {
+        return data;
+    };
+    let vbmeta = AvbFooter { data: footer }.get_vbmeta_offset() as usize;
+    if footer.starts_with(b"AVBf") && !data.get(vbmeta..).is_some_and(|v| v.starts_with(b"AVB0")) {
+        image
+    } else {
+        data
+    }
 }
 
 fn parse_boot_image(data: &[u8]) -> Result<BootImage<'_>> {
@@ -545,12 +586,12 @@ fn parse_boot_image(data: &[u8]) -> Result<BootImage<'_>> {
             );
         }
     }
-    BootImage::parse(data)
+    BootImage::parse(without_stale_avb_footer(data))
 }
 
 // android-bootimg copies the v2 blocks and updates their sizes, but leaves
 // recovery_dtbo_offset and id unchanged. Match AOSP mkbootimg on the new bytes.
-fn update_v2_header(data: &mut [u8], cmdline: Option<&str>) -> Result<()> {
+pub fn update_v2_header(data: &mut [u8], cmdline: Option<&str>) -> Result<()> {
     use sha1::{Digest, Sha1};
 
     let header = BootHeader::parse(data)?;
@@ -820,6 +861,24 @@ pub fn patch(args: BootPatchArgs) -> Result<()> {
             || -> Result<_> {
                 if kmod.is_some() || (no_install && image.is_some()) {
                     return Ok(String::new());
+                }
+                // the module has to fit the kernel of the new image, not the running one
+                if let Some(image_path) = &image
+                    && !ramdisk
+                {
+                    let source = kernel.as_ref().unwrap_or(image_path);
+                    println!(
+                        "- Trying to auto detect KMI version for {}",
+                        source.display()
+                    );
+                    let detected = if is_replace_kernel {
+                        parse_kmi_from_kernel(source)
+                    } else {
+                        parse_kmi_from_boot(source)
+                    };
+                    if detected.is_ok() {
+                        return detected;
+                    }
                 }
                 #[cfg(target_os = "android")]
                 if ota {
@@ -1335,7 +1394,25 @@ fn repack_with_ramdisk(
     }
     if let Some(kernel) = kernel {
         println!("- Adding Kernel");
-        patcher.replace_kernel(Box::new(Cursor::new(kernel)), false);
+        // android-bootimg tells the packing of a file only when it is read as a ramdisk
+        let packing = |data: &[u8]| -> Result<_> {
+            let file = BootImage::parse_raw_ramdisk(data)?;
+            let block = file.get_blocks().get_ramdisk();
+            Ok(block.map(RamdiskImage::get_compress_format))
+        };
+        let old = boot_image
+            .get_blocks()
+            .get_kernel()
+            .context("no kernel found in boot image")?;
+        let (old, new, plain) = (packing(old.get_data())?, packing(&kernel)?, packing(b"\0")?);
+        // it does not know zstd (Image.zst) and takes it for a plain kernel
+        let zstd = kernel.starts_with(b"\x28\xb5\x2f\xfd");
+        ensure!(
+            new == old || (new == plain && !zstd) || old == plain,
+            "the new kernel is compressed in another format than the kernel in the boot image, decompress it first"
+        );
+        // only a plain kernel is compressed like the old one
+        patcher.replace_kernel(Box::new(Cursor::new(kernel)), new == old);
     }
 
     let mut new_cpio = Vec::<u8>::new();
@@ -1369,7 +1446,13 @@ fn write_output_image(path: &std::path::Path, data: &[u8]) -> std::io::Result<()
 
 #[cfg(test)]
 mod tests {
-    use android_bootimg::cpio::{Cpio, CpioEntry};
+    use std::io::Cursor;
+
+    use android_bootimg::{
+        cpio::{Cpio, CpioEntry},
+        parser::BootImage,
+        patcher::BootImagePatchOption,
+    };
     use sha1::{Digest, Sha1};
 
     use super::{
@@ -1629,6 +1712,328 @@ mod tests {
         }
         assert_eq!(&header.get_id()[..20], &hash.finalize()[..]);
         assert_eq!(&header.get_id()[20..], &[0; 12]);
+    }
+
+    /// Runs `patch` with the given options. No module exists for the architecture "none", so it
+    /// stops with an error that names the module it wanted.
+    #[cfg(not(target_os = "android"))]
+    fn module_wanted(args: &[&str]) -> String {
+        #[derive(clap::Parser)]
+        struct Cli {
+            #[command(flatten)]
+            args: super::BootPatchArgs,
+        }
+        let args = ["ksud", "--arch", "none"].iter().chain(args);
+        let cli = <Cli as clap::Parser>::try_parse_from(args).unwrap();
+        super::patch(cli.args).unwrap_err().to_string()
+    }
+
+    #[test]
+    #[cfg(not(target_os = "android"))]
+    fn patch_takes_the_kmi_of_the_packed_kernel_unless_one_is_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let kernel = dir.path().join("kernel");
+        let banner = b"\0androidboot\0\x006.6.50-android15-8-gabcdef012345 SMP preempt aarch64\0";
+        std::fs::write(&kernel, [&[0; PAGE][..], banner].concat()).unwrap();
+        let path = dir.path().join("boot.img");
+        let image = path.to_str().unwrap();
+
+        // not packed, gzip, LZ4 legacy: the new kernel is packed like the one it replaces
+        for magic in [&b"MZ"[..], b"\x1f\x8b", b"\x02\x21\x4c\x18"] {
+            let mut data = android_header(2);
+            data[8..12].copy_from_slice(&(magic.len() as u32).to_le_bytes());
+            data.extend_from_slice(magic);
+            data.resize(2 * PAGE, 0);
+            let boot = parse_boot_image(&data).unwrap();
+            let kernel = super::map_file(&kernel).unwrap();
+            let packed =
+                repack_with_ramdisk(&boot, &Cpio::new(), None, Some(kernel), None).unwrap();
+            assert!(packed[PAGE..].starts_with(magic) || magic == b"MZ");
+            std::fs::write(&path, packed).unwrap();
+
+            assert_eq!(
+                module_wanted(&["-b", image]),
+                "Failed to load none/android15-6.6_kernelsu.ko"
+            );
+            assert_eq!(
+                module_wanted(&["-b", image, "--kmi", "android14-6.1"]),
+                "Failed to load none/android14-6.1_kernelsu.ko"
+            );
+        }
+    }
+
+    #[derive(clap::Parser)]
+    struct PatchCommand {
+        #[command(flatten)]
+        args: super::BootPatchArgs,
+    }
+
+    #[derive(clap::Parser)]
+    struct RestoreCommand {
+        #[command(flatten)]
+        args: super::BootRestoreArgs,
+    }
+
+    /// Runs boot-patch or boot-restore on an image file; None when it is refused.
+    fn run_on_file(command: &str, image: &[u8]) -> Option<Vec<u8>> {
+        use clap::Parser;
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+        std::fs::write(file("boot.img"), image).unwrap();
+        std::fs::write(file("module.ko"), [b'm'; AVB_PAGE]).unwrap();
+        std::fs::write(file("ksuinit"), b"Hello, KernelSU!").unwrap();
+        let (boot, out) = (file("boot.img"), file(""));
+        let mut args = vec![command, "-b", &boot, "-o", &out, "--out-name", "new.img"];
+        let (module, init) = (file("module.ko"), file("ksuinit"));
+        let result = if command == "boot-patch" {
+            args.extend(["-m", &module, "-i", &init]);
+            super::patch(PatchCommand::parse_from(args).args)
+        } else {
+            super::restore(RestoreCommand::parse_from(args).args)
+        };
+        let output = std::fs::read(file("new.img")).ok();
+        assert_eq!(result.is_ok(), output.is_some());
+        output
+    }
+
+    const AVB_PAGE: usize = 4096;
+    const PARTITION: usize = 32 * AVB_PAGE;
+
+    /// A v4 image without AVB data: a kernel of `kernel_pages` pages and a small ramdisk.
+    fn unsigned_v4_image(kernel_pages: usize) -> Vec<u8> {
+        let mut cpio = Cpio::new();
+        add(&mut cpio, "init", b"stock init");
+        let mut ramdisk = Vec::new();
+        cpio.dump(&mut ramdisk).unwrap();
+        let mut data = vec![0; AVB_PAGE];
+        data[..8].copy_from_slice(b"ANDROID!");
+        data[8..12].copy_from_slice(&((kernel_pages * AVB_PAGE) as u32).to_le_bytes());
+        data[12..16].copy_from_slice(&(ramdisk.len() as u32).to_le_bytes());
+        data[20..24].copy_from_slice(&1584u32.to_le_bytes());
+        data[40..44].copy_from_slice(&4u32.to_le_bytes());
+        data.resize((1 + kernel_pages) * AVB_PAGE, b'k');
+        data.extend_from_slice(&ramdisk);
+        data.resize(data.len().next_multiple_of(AVB_PAGE), 0);
+        data
+    }
+
+    /// An unsigned vbmeta that libavb accepts: a header for version 1.0 without further blocks.
+    fn vbmeta() -> Vec<u8> {
+        let mut data = vec![0; 256];
+        data[..8].copy_from_slice(b"AVB0\0\0\0\x01");
+        data[128..141].copy_from_slice(b"avbtool 1.3.0");
+        data
+    }
+
+    /// Adds a vbmeta right behind the image and the footer at the end of the partition.
+    fn sign(mut data: Vec<u8>, partition: usize) -> Vec<u8> {
+        let end = data.len() as u64;
+        data.extend_from_slice(&vbmeta());
+        data.resize(partition - 64, 0);
+        data.extend_from_slice(b"AVBf\0\0\0\x01\0\0\0\0");
+        for value in [end, end, 256] {
+            data.extend_from_slice(&value.to_be_bytes());
+        }
+        data.resize(partition, 0);
+        data
+    }
+
+    fn ramdisk_has(image: &[u8], name: &str) -> bool {
+        // a left-over AVB footer is not what these images are checked for
+        let blocks = &image[..image.len() - 64];
+        let boot = parse_boot_image(blocks).unwrap();
+        let ramdisk = boot.get_blocks().get_ramdisk().unwrap();
+        super::extract_ramdisk(ramdisk).unwrap().0.exists(name)
+    }
+
+    #[test]
+    fn avb_footer_follows_the_patched_image() {
+        let output = run_on_file("boot-patch", &sign(unsigned_v4_image(4), PARTITION)).unwrap();
+        assert_eq!(output.len(), PARTITION);
+        assert!(ramdisk_has(&output, "kernelsu.ko"));
+        let footer = &output[PARTITION - 64..];
+        assert!(footer.starts_with(b"AVBf"));
+        let field = |at: usize| u64::from_be_bytes(footer[at..at + 8].try_into().unwrap()) as usize;
+        let (image_size, vbmeta_at, vbmeta_size) = (field(12), field(20), field(28));
+        assert!(image_size <= vbmeta_at && vbmeta_size == 256);
+        assert_eq!(&output[vbmeta_at..vbmeta_at + 256], vbmeta());
+    }
+
+    #[test]
+    fn signed_image_without_room_for_the_patch_is_refused() {
+        let image = unsigned_v4_image(4);
+        let roomy = run_on_file("boot-patch", &sign(image.clone(), PARTITION)).unwrap();
+        // where the vbmeta of the patched image begins is all the room that its blocks need
+        let field = &roomy[PARTITION - 44..PARTITION - 36];
+        let blocks = u64::from_be_bytes(field.try_into().unwrap()) as usize;
+        assert!(blocks > image.len());
+        let exact = blocks + 256 + 64;
+        assert!(run_on_file("boot-patch", &sign(image.clone(), exact)).is_some());
+        assert!(run_on_file("boot-patch", &sign(image, exact - 1)).is_none());
+    }
+
+    #[test]
+    fn larger_unsigned_image_over_a_signed_one_is_patched_and_restored() {
+        let signed = sign(unsigned_v4_image(4), PARTITION);
+        let mut partition = unsigned_v4_image(8);
+        // the old footer stays at the end, the vbmeta it points to is overwritten
+        partition.extend_from_slice(&signed[partition.len()..]);
+        assert!(partition[PARTITION - 64..].starts_with(b"AVBf"));
+        let patched = run_on_file("boot-patch", &partition).expect("patch refused");
+        assert!(ramdisk_has(&patched, "kernelsu.ko"));
+
+        // the patched image on the same partition, the old footer still in its place
+        let end = patched.len().min(PARTITION - 64);
+        partition[..end].copy_from_slice(&patched[..end]);
+        let restored = run_on_file("boot-restore", &partition).expect("restore refused");
+        assert!(!ramdisk_has(&restored, "kernelsu.ko"));
+        assert!(ramdisk_has(&restored, "init"));
+    }
+
+    /// boot-patch with these options in `dir`; the image it writes
+    fn boot_patch(dir: &std::path::Path, options: &[&str]) -> anyhow::Result<Vec<u8>> {
+        use clap::Parser;
+        let path = |name: &str| dir.join(name).display().to_string();
+        let mut line = vec!["boot-patch".to_owned()];
+        for option in options {
+            // a name without a dash is a file in `dir`
+            line.push(if option.starts_with('-') {
+                (*option).to_owned()
+            } else {
+                path(option)
+            });
+        }
+        line.extend(["--out".into(), dir.display().to_string()]);
+        line.extend(["--out-name".into(), "out.img".into()]);
+        super::patch(PatchCommand::try_parse_from(line)?.args)?;
+        Ok(std::fs::read(path("out.img"))?)
+    }
+
+    const GZIP: &[u8] = b"\x1f\x8b";
+    const LZ4_LEGACY: &[u8] = b"\x02\x21\x4c\x18";
+
+    /// `data` in the packing that begins with `magic`
+    fn pack(magic: &[u8], data: &[u8]) -> Vec<u8> {
+        let source = BootImage::parse_raw_ramdisk(magic).unwrap();
+        let mut patcher = BootImagePatchOption::new(&source);
+        patcher.replace_ramdisk(Box::new(Cursor::new(data.to_vec())), false);
+        let mut packed = Cursor::new(Vec::new());
+        patcher.patch(&mut packed).unwrap();
+        packed.into_inner()
+    }
+
+    fn arm64_image(release: &str) -> Vec<u8> {
+        let mut image = vec![0; 56];
+        image.extend_from_slice(b"ARM\x64\0\0\0\0");
+        image.extend_from_slice(format!("Linux version {release}\0").as_bytes());
+        image.resize(3 * PAGE + 100, 0);
+        image
+    }
+
+    fn image_with_kernel(kernel: &[u8]) -> Vec<u8> {
+        let mut data = android_header(2);
+        data[8..12].copy_from_slice(&(kernel.len() as u32).to_le_bytes());
+        data.extend_from_slice(kernel);
+        data.resize(data.len().next_multiple_of(PAGE), 0);
+        data
+    }
+
+    /// the kernel block of a boot image, and what is in it after unpacking it once
+    fn kernel_of(image: &[u8]) -> (Vec<u8>, Vec<u8>) {
+        let image = parse_boot_image(image).unwrap();
+        let kernel = image.get_blocks().get_kernel().unwrap();
+        let mut unpacked = Vec::new();
+        kernel.dump(&mut unpacked, false).unwrap();
+        (kernel.get_data().to_vec(), unpacked)
+    }
+
+    #[test]
+    fn plain_kernel_takes_the_packing_of_the_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (arm64_image("6.1.1"), arm64_image("6.1.2"));
+        std::fs::write(dir.path().join("Image"), &new).unwrap();
+        for magic in [GZIP, LZ4_LEGACY, b""] {
+            let boot = image_with_kernel(&pack(magic, &old));
+            std::fs::write(dir.path().join("boot.img"), boot).unwrap();
+            let options = ["--no-install", "-b", "boot.img", "-k", "Image"];
+            let (block, unpacked) = kernel_of(&boot_patch(dir.path(), &options).unwrap());
+            assert!(block.starts_with(magic));
+            assert!(unpacked == new);
+        }
+    }
+
+    #[test]
+    fn packed_kernel_is_not_packed_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (arm64_image("6.1.1"), arm64_image("6.1.2"));
+        for magic in [GZIP, LZ4_LEGACY] {
+            std::fs::write(dir.path().join("Image.packed"), pack(magic, &new)).unwrap();
+            for in_image in [GZIP, LZ4_LEGACY] {
+                let boot = image_with_kernel(&pack(in_image, &old));
+                std::fs::write(dir.path().join("boot.img"), boot).unwrap();
+                let options = ["--no-install", "-b", "boot.img", "-k", "Image.packed"];
+                // to refuse the file is fine, an image that does not start is not
+                if let Ok(image) = boot_patch(dir.path(), &options) {
+                    assert!(kernel_of(&image).1 == new, "{magic:x?} on {in_image:x?}");
+                }
+            }
+        }
+    }
+
+    /// boot-patch --ramdisk on this file, with a module that makes the result the larger one
+    fn patch_ramdisk(ramdisk: &[u8]) -> anyhow::Result<Cpio> {
+        let dir = tempfile::tempdir().unwrap();
+        let module: Vec<u8> = (0..1000u32)
+            .flat_map(|i| Sha1::digest(i.to_le_bytes()).to_vec())
+            .collect();
+        assert!(ramdisk.len() < module.len());
+        for (name, data) in [
+            ("ramdisk.img", ramdisk),
+            ("module.ko", &module),
+            ("ksuinit", b"Hello, KernelSU!"),
+        ] {
+            std::fs::write(dir.path().join(name), data).unwrap();
+        }
+        let options = "--ramdisk -b ramdisk.img -m module.ko -i ksuinit";
+        let options: Vec<&str> = options.split(' ').collect();
+        let output = boot_patch(dir.path(), &options)?;
+        let image = BootImage::parse_raw_ramdisk(&output)?;
+        let mut unpacked = Vec::new();
+        let block = image.get_blocks().get_ramdisk().unwrap();
+        block.dump(&mut unpacked, false)?;
+        let cpio = Cpio::load_from_data(&unpacked)?;
+        let file = |name| cpio.entry_by_name(name).and_then(CpioEntry::data);
+        assert!(file("init.real") == Some(b"stock init"));
+        assert!(file("kernelsu.ko") == Some(module.as_slice()));
+        Ok(cpio)
+    }
+
+    fn gzip_ramdisk() -> Vec<u8> {
+        let mut cpio = Cpio::new();
+        add(&mut cpio, "init", b"stock init");
+        let mut data = Vec::new();
+        cpio.dump(&mut data).unwrap();
+        pack(GZIP, &data)
+    }
+
+    #[test]
+    fn gzip_ramdisk_is_patched_only_as_a_whole() {
+        let ramdisk = gzip_ramdisk();
+        assert!(patch_ramdisk(&ramdisk).is_ok());
+        assert!(patch_ramdisk(&ramdisk[..ramdisk.len() - 9]).is_err());
+        assert!(patch_ramdisk(&[&ramdisk[..], b"other data"].concat()).is_err());
+        assert!(patch_ramdisk(&[&ramdisk[..], &[0; 512], b"other data"].concat()).is_err());
+    }
+
+    /// boot-patch fills a result that is smaller than its source with zeros
+    #[test]
+    fn gzip_ramdisk_with_zeros_behind_it_is_patched() {
+        for zeros in [1, 4, 511, 4096] {
+            let ramdisk = [gzip_ramdisk(), vec![0; zeros]].concat();
+            if let Err(e) = patch_ramdisk(&ramdisk) {
+                panic!("{zeros} zeros: {e}");
+            }
+        }
     }
 
     #[test]
