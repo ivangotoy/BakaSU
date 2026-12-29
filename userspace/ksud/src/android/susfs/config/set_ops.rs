@@ -5,6 +5,7 @@ use crate::android::susfs::{
     macros::ensure_path_exists,
 };
 use anyhow::Result;
+use std::{mem::take, path::Path};
 
 impl Config {
     pub fn set_priority_uid_filter(&mut self, apps: &str) -> Result<&mut Self> {
@@ -176,21 +177,52 @@ impl Config {
         self
     }
 
-    /// The checks of the setters for a config that comes from outside
-    pub fn validate(&self) -> Result<()> {
-        validate::validate_uname(&self.uname.release, &self.uname.version)?;
-        validate::validate_cmdline_or_bootconfig(&self.cmdline_or_bootconfig)?;
-        for path in (self.sus_path.iter().map(|i| &i.path))
-            .chain(self.sus_kstat.iter().map(|i| &i.path))
-            .chain(&self.sus_map)
-        {
-            validate::validate_path(path)?;
+    /// For a config that comes from outside: leaves out what no start could apply, so that it does
+    /// not cost the other settings. Returns what was left out.
+    pub fn drop_unusable(&mut self) -> Vec<anyhow::Error> {
+        let mut dropped = Vec::new();
+        let mut usable = |path: &mut String, check: fn(&str) -> Result<()>| {
+            // earlier versions saved relative paths; the starts run in `/`
+            let from_root = format!("/{path}");
+            if !path.is_empty() && !path.starts_with('/') && Path::new(&from_root).exists() {
+                *path = from_root;
+            }
+            check(path)
+                .map_err(|e| dropped.push(e.context(path.clone())))
+                .is_ok()
+        };
+
+        if !usable(
+            &mut self.cmdline_or_bootconfig,
+            validate::validate_cmdline_or_bootconfig,
+        ) {
+            self.cmdline_or_bootconfig.clear();
         }
-        for item in &self.open_redirect {
-            validate::validate_open_redirect_path(&item.target_path)?;
-            validate::validate_open_redirect_path(&item.redirected_path)?;
+        self.sus_path = take(&mut self.sus_path)
+            .into_iter()
+            .filter_map(|mut i| usable(&mut i.path, validate::validate_path).then_some(i))
+            .collect();
+        self.sus_kstat = take(&mut self.sus_kstat)
+            .into_iter()
+            .filter_map(|mut i| usable(&mut i.path, validate::validate_path).then_some(i))
+            .collect();
+        self.sus_map = take(&mut self.sus_map)
+            .into_iter()
+            .filter_map(|mut path| usable(&mut path, validate::validate_path).then_some(path))
+            .collect();
+        let redirect = validate::validate_open_redirect_path;
+        self.open_redirect = take(&mut self.open_redirect)
+            .into_iter()
+            .filter_map(|mut i| {
+                (usable(&mut i.target_path, redirect) && usable(&mut i.redirected_path, redirect))
+                    .then_some(i)
+            })
+            .collect();
+        if let Err(e) = validate::validate_uname(&self.uname.release, &self.uname.version) {
+            dropped.push(e.context("uname"));
+            self.uname = Self::default().uname;
         }
-        Ok(())
+        dropped
     }
 }
 
@@ -222,5 +254,35 @@ mod tests {
         assert_eq!(config.cmdline_or_bootconfig, path);
         assert!(config.set_cmdline_or_bootconfig("").is_ok());
         assert_eq!(config.cmdline_or_bootconfig, "");
+    }
+
+    #[test]
+    fn leaves_only_unusable_values_out_of_a_config_from_outside() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        fs::write(&file, "").unwrap();
+        let file = file.to_str().unwrap();
+        let long = format!("/{}", "x".repeat(300));
+
+        let mut config = Config::default();
+        config.logging = true;
+        config.uname.release = "a".repeat(65);
+        config.cmdline_or_bootconfig = "no/such/file".to_string();
+        // saved in `/`, where the starts run too
+        config.sus_map.insert(file[1..].to_string());
+        config.sus_map.insert("/not/there/now".to_string());
+        config.sus_map.insert(long.clone());
+        config.sus_map.insert(String::new());
+
+        let dropped = config.drop_unusable();
+
+        assert_eq!(dropped.len(), 4, "{dropped:?}");
+        assert!(dropped.iter().any(|e| format!("{e:#}").contains(&long)));
+        assert!(config.logging);
+        assert_eq!(config.uname.release, "default");
+        assert_eq!(config.cmdline_or_bootconfig, "");
+        let kept = [file.to_string(), "/not/there/now".to_string()];
+        assert_eq!(config.sus_map, kept.into());
+        assert!(config.drop_unusable().is_empty());
     }
 }

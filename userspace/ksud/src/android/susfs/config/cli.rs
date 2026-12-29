@@ -188,7 +188,7 @@ pub fn run(command: ConfigCommand) -> Result<()> {
         ConfigCommand::ListAll | ConfigCommand::Backup => print_json(&read_existing()?),
         ConfigCommand::Restore { path } => {
             let _lock = lock_config()?;
-            let config = match path {
+            let mut config = match path {
                 Some(path) => Config::read_from(path)?,
                 None => Config::default(),
             };
@@ -205,9 +205,9 @@ pub fn run(command: ConfigCommand) -> Result<()> {
                 crate::android::susfs::api::features::package_list::validate_app_strings(&joined)
                     .with_context(|| format!("{field} in the restored config"))?;
             }
-            config
-                .validate()
-                .context("a value in the restored config cannot be applied")?;
+            for why in config.drop_unusable() {
+                eprintln!("Not restored, no start could apply it: {why:#}");
+            }
             config.save()?;
             // A restored config may change `enabled`; bring the ksu_susfs hard
             // link back in sync with the new state.
