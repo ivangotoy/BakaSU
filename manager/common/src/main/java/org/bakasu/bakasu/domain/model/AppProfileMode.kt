@@ -1,5 +1,8 @@
 package org.bakasu.bakasu.domain.model
 
+import org.bakasu.bakasu.Natives.Profile.RootProfileFlag
+import org.bakasu.bakasu.toRawFlags
+
 enum class AppProfileMode {
     DEFAULT,
     TEMPLATE,
@@ -29,4 +32,5 @@ fun AppProfile.withTemplate(template: ProfileTemplate): AppProfile = copy(
     context = template.context,
     rules = template.rules.joinToString("\n"),
     namespace = template.namespace,
+    flags = template.flags.mapNotNull { RootProfileFlag.entries.getOrNull(it) }.toRawFlags(),
 )

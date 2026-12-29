@@ -1,10 +1,12 @@
 package android.net;
 
-/** JVM stand-in for the android.jar stub: parse() keeps scheme, host and path (java.net.URI rules). */
+/** JVM stand-in for the android.jar stub: parse() keeps scheme, authority, host and path (java.net.URI rules). */
 public abstract class Uri implements Comparable<Uri> {
     public abstract String getScheme();
 
     public abstract String getHost();
+
+    public abstract String getAuthority();
 
     public abstract String getPath();
 
@@ -34,6 +36,11 @@ public abstract class Uri implements Comparable<Uri> {
         @Override
         public String getHost() {
             return uri.getHost();
+        }
+
+        @Override
+        public String getAuthority() {
+            return uri.getRawAuthority();
         }
 
         @Override

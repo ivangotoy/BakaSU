@@ -201,7 +201,8 @@ private class ModuleWebViewClient(
                 )
             }
         }
-        return webViewAssetLoader.shouldInterceptRequest(url) ?: if (restrictToModule && !url.isModuleOrigin()) {
+        // a form sent with POST never reaches shouldOverrideUrlLoading: the page itself comes from the module or not at all
+        return webViewAssetLoader.shouldInterceptRequest(url) ?: if (request.isForMainFrame || restrictToModule && !url.isModuleOrigin()) {
             WebResourceResponse("text/plain", null, 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         } else {
             null
