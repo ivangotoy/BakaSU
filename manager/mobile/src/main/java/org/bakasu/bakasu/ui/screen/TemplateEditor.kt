@@ -125,6 +125,7 @@ fun TemplateEditorScreen(
                     stringResource(R.string.app_profile_template_edit)
                 },
                 readOnly = readOnly,
+                isCreation = isCreation,
                 summary = titleSummary,
                 onBack = dropUnlessResumed {
                     if (readOnly) navigator.pop() else navigator.setResult("template_edit", true)
@@ -287,6 +288,7 @@ fun toAppProfile(templateInfo: ProfileTemplate): AppProfile {
 private fun TopBar(
     title: String,
     readOnly: Boolean,
+    isCreation: Boolean,
     summary: String = "",
     onBack: () -> Unit,
     onDelete: () -> Unit = {},
@@ -314,11 +316,13 @@ private fun TopBar(
             if (readOnly) {
                 return@AppTopAppBar
             }
-            TopBarIconPill(onClick = onDelete) {
-                Icon(
-                    Icons.TwoTone.DeleteForever,
-                    contentDescription = stringResource(id = R.string.app_profile_template_delete),
-                )
+            if (!isCreation) {
+                TopBarIconPill(onClick = onDelete) {
+                    Icon(
+                        Icons.TwoTone.DeleteForever,
+                        contentDescription = stringResource(id = R.string.app_profile_template_delete),
+                    )
+                }
             }
             TopBarIconPill(onClick = onSave) {
                 Icon(
