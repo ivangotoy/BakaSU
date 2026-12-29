@@ -146,7 +146,7 @@ def block(path, key):
 def values(lines, pattern):
     return [m.group(1) for m in (re.fullmatch(pattern, line) for line in lines) if m]
 up_rel = values(block(ddk, "ddk_release"), r"\s*default:\s*['\"]?([^'\"\s]+)['\"]?\s*")
-up_kmis = sorted(values(block(lkm, "kmi"), r"\s*-\s*['\"]?([^'\"\s]+)['\"]?\s*"))
+up_kmis = sorted(values(block(lkm, "kmi"), r"\s*-\s*['\"]?([^'\"\s]+)['\"]?(?:\s+#.*)?\s*"))
 pinned = sorted(e.split("@")[0] for e in images.split())
 bad = False
 if up_rel != [rel]:
@@ -446,11 +446,12 @@ AUTH_DIR="$(mktemp -d)"
 trap 'rm -rf "$AUTH_DIR"' EXIT
 AUTH_H="$AUTH_DIR/header"
 (umask 077; printf 'Authorization: token %s\n' "$RELEASE_TOKEN" > "$AUTH_H")
-# only reads are retried: a retried POST/PATCH/DELETE can repeat a change the forge made
+# only reads are retried: a retried POST/PATCH/DELETE can repeat a change the forge made. --fail, not
+# --fail-with-body: the error page of a failed try would stay in the pipe in front of the answer
 api() {
     local m="$1" p="$2" r=(); shift 2
     case "$m" in GET|HEAD) r=(--retry 3) ;; esac
-    curl -sS --connect-timeout 30 --max-time 600 --fail-with-body ${r[@]+"${r[@]}"} -X "$m" -H "@$AUTH_H" "$@" "$API$p"
+    curl -sS --connect-timeout 30 --max-time 600 --fail ${r[@]+"${r[@]}"} -X "$m" -H "@$AUTH_H" "$@" "$API$p"
 }
 http_code() { curl -sS --connect-timeout 30 --max-time 600 -o /dev/null -w '%{http_code}' -H "@$AUTH_H" "$API$1"; }
 git_auth() {
@@ -509,9 +510,18 @@ APK_NAME="BakaSU-$TAG-$ABI.apk"
 mv "$APK_SRC" "$REL/$APK_NAME"; APK="$REL/$APK_NAME"
 log "version $VERSION_NAME versionCode $VC tag $TAG cert size $CERT_SIZE sha256 $CERT_SHA"
 
-RELEASE_ID="" PUBLISHED=0
+RELEASE_ID="" PUBLISHED=0 REQ=""
 cleanup() {
     rc=$?
+    if [ "$rc" -ne 0 ] && [ -n "$REQ" ] && [ -z "$RELEASE_ID" ]; then
+        # the POST gave no id but may have made the draft: only one with this run's text is its own
+        made="$(api GET "/releases/tags/$TAG" || true)"
+        if [ "$(jget body <<< "$made" 2>/dev/null || true)" = "$BODY" ]; then
+            RELEASE_ID="$(jget id <<< "$made")"
+        else
+            log "failure: no draft of this run found for $TAG: check the forge by hand"
+        fi
+    fi
     if [ "$rc" -ne 0 ] && [ -n "$RELEASE_ID" ] && [ "$PUBLISHED" != 1 ]; then
         # a publish PATCH whose reply was lost may still have been applied: delete only a confirmed draft
         draft="$(api GET "/releases/$RELEASE_ID" | jget draft || true)"
@@ -530,9 +540,10 @@ trap cleanup EXIT
 [ "$(http_code "/releases/tags/$TAG")" = 404 ] || die "release $TAG exists (or the check failed)"
 [ "$(http_code "/tags/$TAG")" = 404 ] || die "tag $TAG exists (or the check failed)"
 # release notes: the first-parent commits since the previous fork release, the <name>-ci<N> tag
-# with the highest N in the dispatched commit (not at it). Left out when there is none; a failed
-# lookup only leaves it out. Subjects go into a code block without backticks or control
-# characters, so the forge links and mentions nothing in them.
+# with the highest N in the dispatched commit (not at it) whose release was not deleted (404: the
+# forge keeps its tag). Left out when there is none; a failed git lookup only leaves it out. Subjects
+# go into a code block without backticks or control characters, so the forge links and mentions
+# nothing in them.
 release_notes() {
     local t n c prev="" best=-1 count
     git_auth fetch -q --no-tags origin '+refs/tags/*:refs/tags/*' || return 0
@@ -540,6 +551,7 @@ release_notes() {
         n="${t##*-ci}"
         [[ "$n" =~ ^[0-9]{1,9}$ ]] && [ "$n" -gt "$best" ] || continue
         c="$(git rev-parse -q --verify "$t^{commit}")" && [ "$c" != "$BASE_SHA" ] || continue
+        [ "$(http_code "/releases/tags/$t")" != 404 ] || continue
         prev="$t" best="$n"
     done < <(git tag -l --merged "$BASE_SHA" '*-ci[0-9]*')
     [ -n "$prev" ] || return 0
