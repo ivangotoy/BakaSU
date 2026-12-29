@@ -131,10 +131,12 @@ pub fn save_binary_config(features: &HashMap<u32, u64>) -> Result<()> {
     Ok(())
 }
 
-pub fn apply_config(features: &HashMap<u32, u64>) {
+/// Returns the names of the features the kernel refused
+pub fn apply_config(features: &HashMap<u32, u64>) -> Vec<&'static str> {
     log::info!("Applying feature configuration to kernel...");
 
     let mut applied = 0;
+    let mut refused = Vec::new();
     for (&id, &value) in features {
         if is_forced(id) {
             log::info!("Skip feature {id}: forced by boot config");
@@ -148,6 +150,7 @@ pub fn apply_config(features: &HashMap<u32, u64>) {
                 }
                 Err(e) => {
                     log::warn!("Failed to set feature {}: {e}", feature_id.name());
+                    refused.push(feature_id.name());
                 }
             },
             None => match crate::android::ksucalls::set_feature(id, value) {
@@ -163,6 +166,7 @@ pub fn apply_config(features: &HashMap<u32, u64>) {
     }
 
     log::info!("Applied {applied} features successfully");
+    refused
 }
 
 pub fn get_feature(id: &str) -> Result<()> {
@@ -330,15 +334,35 @@ pub fn list_features() {
     }
 }
 
+/// Ids of the features active modules manage
+fn managed_feature_ids() -> HashSet<u32> {
+    module::get_managed_features()
+        .unwrap_or_default()
+        .values()
+        .flatten()
+        .filter_map(|name| parse_feature_id(name).ok())
+        .map(|feature_id| feature_id as u32)
+        .collect()
+}
+
 pub fn load_config_and_apply() -> Result<()> {
-    let features = load_binary_config()?;
+    let mut features = load_binary_config()?;
 
     if features.is_empty() {
         println!("No features found in config file");
         return Ok(());
     }
 
-    apply_config(&features);
+    for id in managed_feature_ids() {
+        if features.remove(&id).is_some() {
+            println!("Skip feature {id}: managed by a module");
+        }
+    }
+
+    let refused = apply_config(&features);
+    if !refused.is_empty() {
+        bail!("Failed to set feature(s): {}", refused.join(", "));
+    }
     println!("Feature configuration loaded and applied");
     Ok(())
 }
@@ -349,13 +373,7 @@ pub fn save_config() -> Result<()> {
     let mut features = load_binary_config().unwrap_or_default();
     // A feature an active module manages holds the module's value, not the user's: keep the
     // saved one, like init_features, so it is back once the module is gone
-    let managed: HashSet<u32> = module::get_managed_features()
-        .unwrap_or_default()
-        .values()
-        .flatten()
-        .filter_map(|name| parse_feature_id(name).ok())
-        .map(|feature_id| feature_id as u32)
-        .collect();
+    let managed = managed_feature_ids();
 
     for feature_id in &FeatureId::ALL {
         let id = *feature_id as u32;

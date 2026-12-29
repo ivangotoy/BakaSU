@@ -24,7 +24,7 @@ data class DynamicManagerApp(
     val isSelected: Boolean = false,
     val managerSignatureIndex: Int? = null,
     val isChangeable: Boolean = true,
-)
+) : java.io.Serializable
 
 data class DynamicManagerState(
     val config: DynamicManagerConfig? = null,

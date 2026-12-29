@@ -88,7 +88,9 @@ class SulogRepository(
     suspend fun clean(path: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val file = SuFile(path)
-            val success = if (mutableState.value.files.firstOrNull()?.path == path) {
+            // sulogd still writes to the newest file; the list in the state may be old or not loaded yet
+            val newest = checkNotNull(listFiles().firstOrNull())
+            val success = if (newest.path == path) {
                 file.clear()
             } else {
                 file.delete()
