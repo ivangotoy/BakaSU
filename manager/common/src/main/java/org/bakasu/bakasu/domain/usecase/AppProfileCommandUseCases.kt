@@ -12,7 +12,7 @@ class SetAppSepolicyUseCase(private val repository: ProfileRepository) {
 }
 
 class ControlAppUseCase(private val repository: ProfileRepository) {
-    suspend operator fun invoke(packageName: String, action: AppControlAction) = repository.controlApp(packageName, action)
+    suspend operator fun invoke(packageName: String, uid: Int, action: AppControlAction) = repository.controlApp(packageName, uid, action)
 }
 
 class ValidateSepolicyUseCase(private val repository: ProfileRepository) {

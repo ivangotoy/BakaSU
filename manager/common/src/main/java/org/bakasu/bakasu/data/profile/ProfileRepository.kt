@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import org.bakasu.bakasu.Natives
+import org.bakasu.bakasu.data.packageinfo.PER_USER_RANGE
 import org.bakasu.bakasu.data.shell.KsuCliRepository
 import org.bakasu.bakasu.domain.model.AllowlistRestoreResult
 import org.bakasu.bakasu.domain.model.AppControlAction
@@ -88,13 +89,15 @@ class ProfileRepository(
 
     suspend fun controlApp(
         packageName: String,
+        uid: Int,
         action: AppControlAction,
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            val userId = uid / PER_USER_RANGE
             when (action) {
-                AppControlAction.LAUNCH -> ksuCliRepository.launchApp(packageName)
-                AppControlAction.FORCE_STOP -> ksuCliRepository.forceStopApp(packageName)
-                AppControlAction.RESTART -> ksuCliRepository.restartApp(packageName)
+                AppControlAction.LAUNCH -> ksuCliRepository.launchApp(packageName, userId)
+                AppControlAction.FORCE_STOP -> ksuCliRepository.forceStopApp(packageName, userId)
+                AppControlAction.RESTART -> ksuCliRepository.restartApp(packageName, userId)
             }
         }
     }

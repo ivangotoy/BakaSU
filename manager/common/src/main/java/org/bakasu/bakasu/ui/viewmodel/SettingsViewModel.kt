@@ -25,6 +25,7 @@ import org.bakasu.bakasu.domain.usecase.ConfigureSuLogUseCase
 import org.bakasu.bakasu.domain.usecase.GetKernelFeatureSettingsUseCase
 import org.bakasu.bakasu.domain.usecase.GetPlatformFeatureStatusUseCase
 import org.bakasu.bakasu.domain.usecase.LoadSettingsPlatformUseCase
+import org.bakasu.bakasu.domain.usecase.ObserveSettingsWriteErrorsUseCase
 import org.bakasu.bakasu.domain.usecase.SetDefaultUmountModulesUseCase
 import org.bakasu.bakasu.domain.usecase.SetKernelUmountEnabledUseCase
 import org.bakasu.bakasu.domain.usecase.SetSelinuxHideEnabledUseCase
@@ -179,6 +180,7 @@ class SettingsViewModel(
     private val setSuLogEnabled: ConfigureSuLogUseCase,
     private val setSelinuxHideEnabled: SetSelinuxHideEnabledUseCase,
     private val setDefaultUmountModules: SetDefaultUmountModulesUseCase,
+    private val observeWriteErrors: ObserveSettingsWriteErrorsUseCase,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(SettingsUiState())
     val state: StateFlow<SettingsUiState> = mutableState.asStateFlow()
@@ -187,6 +189,9 @@ class SettingsViewModel(
     val events: SharedFlow<SettingsUiEvent> = mutableEvents.asSharedFlow()
 
     init {
+        viewModelScope.launch {
+            observeWriteErrors().collect { mutableEvents.emit(SettingsUiEvent.Message(R.string.operation_failed)) }
+        }
         dispatch(SettingsUiAction.Initialize)
     }
 
@@ -393,13 +398,15 @@ class SettingsViewModel(
         viewModelScope.launch {
             val changed = when (index) {
                 0 -> setSuEnabled(true)
-                1 -> setSuEnabled(true) && setSuEnabled(false)
+                1 -> setSuEnabled(true) && setSuEnabled(false, save = false)
                 2 -> setSuEnabled(false)
                 else -> false
             }
             if (changed) {
                 updatePlatform(PlatformSetting.SuCompatMode(if (index == 2) 2 else 0))
                 mutableState.update { it.copy(suCompatMode = index) }
+            } else {
+                mutableEvents.emit(SettingsUiEvent.Message(R.string.operation_failed))
             }
         }
     }
@@ -408,6 +415,8 @@ class SettingsViewModel(
         viewModelScope.launch {
             if (setKernelUmountEnabled(checked)) {
                 mutableState.update { it.copy(isKernelUmountEnabled = checked) }
+            } else {
+                mutableEvents.emit(SettingsUiEvent.Message(R.string.operation_failed))
             }
         }
     }
@@ -429,13 +438,19 @@ class SettingsViewModel(
         viewModelScope.launch {
             if (setShellSuAdbOnlyEnabled(checked)) {
                 mutableState.update { it.copy(isShellSuAdbOnlyEnabled = checked) }
+            } else {
+                mutableEvents.emit(SettingsUiEvent.Message(R.string.operation_failed))
             }
         }
     }
 
     fun handleSuLogChange(checked: Boolean) {
         viewModelScope.launch {
-            if (setSuLogEnabled(checked)) mutableState.update { it.copy(isSuLogEnabled = checked) }
+            if (setSuLogEnabled(checked)) {
+                mutableState.update { it.copy(isSuLogEnabled = checked) }
+            } else {
+                mutableEvents.emit(SettingsUiEvent.Message(R.string.operation_failed))
+            }
         }
     }
 
@@ -465,6 +480,8 @@ class SettingsViewModel(
         viewModelScope.launch {
             if (setDefaultUmountModules(checked)) {
                 mutableState.update { it.copy(defaultUmountModules = checked) }
+            } else {
+                mutableEvents.emit(SettingsUiEvent.Message(R.string.operation_failed))
             }
         }
     }

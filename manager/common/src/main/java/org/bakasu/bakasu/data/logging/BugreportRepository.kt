@@ -15,7 +15,7 @@ class BugreportRepository(
 
     suspend fun export(uri: Uri) = withContext(Dispatchers.IO) {
         val report = create()
-        checkNotNull(application.contentResolver.openOutputStream(uri)).use { output ->
+        checkNotNull(application.contentResolver.openOutputStream(uri, "wt")).use { output ->
             report.inputStream().use { it.copyTo(output) }
         }
         Unit
