@@ -355,6 +355,37 @@ mod tests {
         );
     }
 
+    // killed after a hot install had moved its staging over the live module: the update staged
+    // before it is older than what is live now and must not come back
+    #[test]
+    fn older_staging_is_dropped_after_a_killed_hot_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let update = dir.path().join("modules_update");
+        let saved_dir = dir.path().join("ksu/.staged_update");
+        let live = dir.path().join("modules/m");
+        fs::create_dir_all(live.parent().unwrap()).unwrap();
+        fs::create_dir_all(update.join("m")).unwrap();
+        fs::write(update.join("m/module.prop"), "version=v2").unwrap();
+
+        let killed = SetAside::take(&update.join("m"), &saved_dir.join("m")).unwrap();
+        fs::create_dir_all(update.join("m")).unwrap();
+        fs::write(update.join("m/module.prop"), "version=v3").unwrap();
+        fs::rename(update.join("m"), &live).unwrap();
+        drop(killed);
+
+        let undone = undo_killed_installs(&update, &saved_dir);
+        assert!(
+            matches!(undone.as_slice(), [(id, KilledInstall::Undone(false))] if id == "m"),
+            "{undone:?}"
+        );
+        assert!(!update.join("m").exists());
+        assert!(!saved_dir.join("m").exists());
+        assert_eq!(
+            fs::read_to_string(live.join("module.prop")).unwrap(),
+            "version=v3"
+        );
+    }
+
     // an install that finished after its trace was listed: its trace is gone, so its staging
     // is no killed install's and stays
     #[test]

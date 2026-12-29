@@ -1,7 +1,7 @@
 pub mod metamodule;
 pub mod module_config;
 
-use std::os::unix::{prelude::PermissionsExt, process::CommandExt};
+use std::os::unix::{fs::MetadataExt, prelude::PermissionsExt, process::CommandExt};
 use std::{
     collections::{BTreeMap, HashMap},
     env::var as env_var,
@@ -896,7 +896,7 @@ fn install_module_to_system(zip: &str) -> Result<String> {
     })?;
     info!("target dir: {}", updated_dir.display());
 
-    // installer.sh changes the live module dir before the install is known to succeed
+    // finish() below changes the live module dir and may fail half way
     let live = LiveModuleState::capture(module_id);
 
     // Extract zip to target directory
@@ -921,6 +921,9 @@ fn install_module_to_system(zip: &str) -> Result<String> {
         .inspect_err(|_| discard_staged_install(&updated_dir, module_id, &live, &earlier))?;
     // every filesystem: a metamodule may have put module files into an image of its own
     rustix::fs::sync();
+
+    // Only ksud marks a waiting update: a marker shipped in the zip would never go away
+    std::fs::remove_file(updated_dir.join(UPDATE_FILE_NAME)).ok();
 
     if let Some(request) = hot_install::take_request(&updated_dir)
         && hot_install::apply(module_id, is_metamodule, &request)
@@ -947,6 +950,13 @@ fn install_module_to_system(zip: &str) -> Result<String> {
         if is_metamodule {
             println!("- Creating metamodule symlink");
             metamodule::ensure_symlink(&module_dir)?;
+        }
+
+        // An install enables the module and takes its removal back. After a metamodule's own hot
+        // install the live dir is the new version already: its markers are the module's choice
+        if live.is_same_dir(&module_dir) {
+            std::fs::remove_file(module_dir.join(defs::REMOVE_FILE_NAME)).ok();
+            std::fs::remove_file(module_dir.join(defs::DISABLE_FILE_NAME)).ok();
         }
         Ok(())
     };
@@ -977,10 +987,11 @@ fn discard_staged_install(
     }
 }
 
-/// What installer.sh may change in the live modules/<id> before ksud decides the install worked:
-/// it removes the disable and remove markers and copies the new module.prop there
+/// What an install changes in the live modules/<id>: it removes the disable and remove markers and
+/// copies the new module.prop there
 struct LiveModuleState {
-    existed: bool,
+    /// inode of the dir, `None` if there was none
+    dir: Option<u64>,
     prop: Option<Vec<u8>>,
     disable: bool,
     remove: bool,
@@ -990,17 +1001,27 @@ impl LiveModuleState {
     fn capture(module_id: &str) -> Self {
         let dir = Path::new(MODULE_DIR).join(module_id);
         Self {
-            existed: dir.is_dir(),
+            dir: Self::inode(&dir),
             prop: std::fs::read(dir.join("module.prop")).ok(),
             disable: dir.join(defs::DISABLE_FILE_NAME).exists(),
             remove: dir.join(defs::REMOVE_FILE_NAME).exists(),
         }
     }
 
+    fn inode(dir: &Path) -> Option<u64> {
+        let meta = std::fs::metadata(dir).ok()?;
+        meta.is_dir().then(|| meta.ino())
+    }
+
+    /// Whether `dir` is still the live dir captured before the install
+    fn is_same_dir(&self, dir: &Path) -> bool {
+        self.dir.is_some() && self.dir == Self::inode(dir)
+    }
+
     /// A failed install leaves the installed module as it was (or absent, for a first install)
     fn restore(&self, module_id: &str) {
         let dir = Path::new(MODULE_DIR).join(module_id);
-        if !self.existed {
+        if self.dir.is_none() {
             let _ = remove_dir_all(&dir);
             return;
         }
