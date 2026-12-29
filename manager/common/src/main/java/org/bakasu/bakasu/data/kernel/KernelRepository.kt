@@ -80,16 +80,14 @@ class KernelRepository(
         ksuCliRepository.changeFeature { Natives.setSuEnabled(enabled) }
     }
 
-    suspend fun setKernelUmountEnabled(enabled: Boolean): Boolean =
-        saveFeature("kernel_umount", enabled, Natives::isKernelUmountEnabled, Natives::setKernelUmountEnabled)
+    suspend fun setKernelUmountEnabled(enabled: Boolean): Boolean = saveFeature("kernel_umount", enabled, Natives::isKernelUmountEnabled, Natives::setKernelUmountEnabled)
 
     // the page shows the saved value of this one: a failed save goes back to it
     suspend fun setShellSuAdbOnlyEnabled(enabled: Boolean): Boolean = saveFeature("shell_su_adb_only", enabled, { null }) {
         ksuCliRepository.execKsud("feature set shell_su_adb_only ${if (it) 1 else 0}", true)
     }
 
-    suspend fun setSuLogEnabled(enabled: Boolean): Boolean =
-        saveFeature("sulog", enabled, Natives::isSuLogEnabled, Natives::setSuLogEnabled)
+    suspend fun setSuLogEnabled(enabled: Boolean): Boolean = saveFeature("sulog", enabled, Natives::isSuLogEnabled, Natives::setSuLogEnabled)
 
     // null: the change was not saved and is taken back
     suspend fun setSelinuxHideEnabled(enabled: Boolean): Int? = ksuCliRepository.changeFeature {
