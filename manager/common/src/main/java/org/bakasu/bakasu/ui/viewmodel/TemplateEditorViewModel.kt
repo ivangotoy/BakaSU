@@ -3,6 +3,8 @@ package org.bakasu.bakasu.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -11,6 +13,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -34,6 +37,7 @@ data class TemplateEditorUiState(
 
 sealed interface TemplateEditorUiAction {
     data object Load : TemplateEditorUiAction
+    data object Resumed : TemplateEditorUiAction
     data class Update(val template: ProfileTemplate, val autoSave: Boolean = false) : TemplateEditorUiAction
 
     data object Save : TemplateEditorUiAction
@@ -53,6 +57,7 @@ class TemplateEditorViewModel(
     private val getTemplate: GetProfileTemplateUseCase,
     private val saveTemplate: SaveProfileTemplateUseCase,
     private val deleteTemplate: DeleteProfileTemplateUseCase,
+    private val applicationScope: CoroutineScope,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(
         TemplateEditorUiState(readOnly = readOnly, isCreation = isCreation),
@@ -63,6 +68,9 @@ class TemplateEditorViewModel(
     val events: SharedFlow<TemplateEditorUiEvent> = mutableEvents.asSharedFlow()
     private val saveMutex = Mutex()
     private var autoSaveJob: Job? = null
+    private var saveJob: Job? = null
+    private var saved = false
+    private var deleted = false
     private var savedTemplate: ProfileTemplate? = null
 
     init {
@@ -73,12 +81,17 @@ class TemplateEditorViewModel(
         when (action) {
             TemplateEditorUiAction.Load -> load()
 
+            // also a page that was closing after Save and has been opened again
+            TemplateEditorUiAction.Resumed -> saved = false
+
             is TemplateEditorUiAction.Update -> {
                 mutableState.update { it.copy(template = action.template, dirty = action.template != savedTemplate) }
+                // a page opened again before it has closed keeps this view model: a new edit can be saved again
+                if (action.template != savedTemplate) saved = false
                 if (action.autoSave && !readOnly && !isCreation) scheduleAutoSave()
             }
 
-            TemplateEditorUiAction.Save -> {
+            TemplateEditorUiAction.Save -> if (!saved && saveJob?.isActive != true) {
                 autoSaveJob?.cancel()
                 save(create = isCreation)
             }
@@ -86,7 +99,12 @@ class TemplateEditorViewModel(
             TemplateEditorUiAction.Delete -> viewModelScope.launch {
                 autoSaveJob?.cancel()
                 deleteTemplate(mutableState.value.template.id).fold(
-                    onSuccess = { mutableEvents.tryEmit(TemplateEditorUiEvent.Deleted) },
+                    onSuccess = {
+                        deleted = true
+                        // unheard while the page is rebuilt: it would stay open on a template that is gone
+                        mutableEvents.subscriptionCount.first { it > 0 }
+                        mutableEvents.tryEmit(TemplateEditorUiEvent.Deleted)
+                    },
                     onFailure = { mutableEvents.tryEmit(TemplateEditorUiEvent.Error(it.toFailure())) },
                 )
             }
@@ -124,14 +142,16 @@ class TemplateEditorViewModel(
 
     private fun scheduleAutoSave() {
         autoSaveJob?.cancel()
-        autoSaveJob = viewModelScope.launch {
+        // outlives the page, or the last edit is lost when the page is left at once
+        autoSaveJob = applicationScope.launch(Dispatchers.Main.immediate) {
             delay(AUTO_SAVE_DEBOUNCE_MILLIS.milliseconds)
-            persist(create = false, emitSuccess = false)
+            // an edit made while the template was being deleted must not bring it back
+            if (!deleted) persist(create = false, emitSuccess = false)
         }
     }
 
     private fun save(create: Boolean) {
-        viewModelScope.launch {
+        saveJob = viewModelScope.launch {
             persist(create, true)
         }
     }
@@ -145,7 +165,11 @@ class TemplateEditorViewModel(
                     onSuccess = {
                         savedTemplate = template
                         mutableState.update { it.copy(dirty = it.template != template) }
-                        if (emitSuccess) mutableEvents.tryEmit(TemplateEditorUiEvent.Saved)
+                        if (emitSuccess) {
+                            // unheard while the page is rebuilt: it stays open and Save has to work again
+                            saved = mutableEvents.subscriptionCount.value > 0
+                            mutableEvents.tryEmit(TemplateEditorUiEvent.Saved)
+                        }
                     },
                     onFailure = { mutableEvents.tryEmit(TemplateEditorUiEvent.Error(it.toFailure())) },
                 )

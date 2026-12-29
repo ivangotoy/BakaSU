@@ -6,8 +6,6 @@ import android.content.pm.PackageManager
 import com.topjohnwu.superuser.ShellUtils
 import java.security.SecureRandom
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.bakasu.bakasu.Natives
 import org.bakasu.bakasu.data.AppSettingsRepository
 import org.bakasu.bakasu.data.shell.KsuCliRepository
@@ -197,7 +195,8 @@ class SettingsPlatformRepository(
     fun isSoftRebootPreferred(): Boolean = Natives.isFullFeatured() &&
         (Natives.isLateLoadMode || settings.platform.value.useSoftReboot)
 
-    suspend fun getFeatureStatus(): PlatformFeatureStatus = withContext(Dispatchers.IO) {
+    // not while a change is under way: its old value would be shown after the new one
+    suspend fun getFeatureStatus(): PlatformFeatureStatus = ksuCliRepository.changeFeature {
         PlatformFeatureStatus(
             suCompatPersistValue = runCatching {
                 ksuCliRepository.getFeaturePersistValue("su_compat")
@@ -268,10 +267,12 @@ class SettingsPlatformRepository(
         settings.platform.update { it.copy(autoJailbreak = enabled) }
     }
 
-    private fun setAdbRoot(enabled: Boolean) {
-        if (ksuCliRepository.execKsud("feature set adb_root ${if (enabled) 1 else 0}", true)) {
+    private suspend fun setAdbRoot(enabled: Boolean) {
+        fun set(value: Boolean) = ksuCliRepository.execKsud("feature set adb_root ${if (value) 1 else 0}", true)
+        ksuCliRepository.changeFeature {
+            check(set(enabled))
+            check(ksuCliRepository.saveFeature("adb_root") { set(it) })
             ShellUtils.fastCmd("setprop ctl.restart adbd")
-            ksuCliRepository.execKsud("feature save", true)
         }
     }
 

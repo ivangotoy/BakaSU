@@ -85,7 +85,7 @@ fun SusKstatTab(
     val subtypes = listOf(subtypeNormal, subtypeFullClone, subtypeStatically)
 
     RegisterSuSFSRefresh(onRegisterRefresh) { config, _ ->
-        entries = config.sus_kstat
+        config?.let { entries = it.sus_kstat }
     }
 
     LaunchedEffect(showManualAdd) {

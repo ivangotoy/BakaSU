@@ -10,6 +10,7 @@ import org.bakasu.bakasu.data.shell.KsuCliRepository
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KernelRepositoryTest {
@@ -25,10 +26,8 @@ class KernelRepositoryTest {
         libDir.deleteRecursively()
     }
 
-    // a toggle that the kernel applied but `ksud feature save` could not save is gone after a reboot:
-    // it is reported as failed (made-up ksud: `debug su` is the root shell, `feature save` fails)
-    @Test(timeout = 30_000)
-    fun toggleIsReportedAsFailedWhenTheSaveFails() {
+    // made-up ksud: `debug su` is the root shell, the other commands are logged and end with the given exit codes
+    private fun ksud(setExit: Int = 0, saveExit: Int = 0) {
         File(libDir, System.mapLibraryName("ksud")).apply {
             writeText(
                 """
@@ -36,13 +35,21 @@ class KernelRepositoryTest {
                 echo "${'$'}*" >> '${calls.path}'
                 case "${'$'}1 ${'$'}2" in
                 "debug su") exec sh ;;
-                "feature save") exit 1 ;;
+                "feature set") exit $setExit ;;
+                "feature save") exit $saveExit ;;
                 esac
                 exit 0
                 """.trimIndent() + "\n",
             )
             setExecutable(true)
         }
+    }
+
+    // a toggle that the kernel applied but `ksud feature save` could not save is gone after a reboot:
+    // it is reported as failed
+    @Test(timeout = 30_000)
+    fun toggleIsReportedAsFailedWhenTheSaveFails() {
+        ksud(saveExit = 1)
         val repository = KernelRepository(Application(), KsuCliRepository(context))
 
         val applied = runBlocking { repository.setShellSuAdbOnlyEnabled(true) }
@@ -51,6 +58,35 @@ class KernelRepositoryTest {
         assertEquals(
             listOf("debug su", "feature set shell_su_adb_only 1", "debug su", "feature save"),
             calls.readLines(),
+        )
+    }
+
+    @Test(timeout = 30_000)
+    fun toggleIsReportedAsAppliedWhenItIsSaved() {
+        ksud()
+        val repository = KernelRepository(Application(), KsuCliRepository(context))
+
+        val applied = runBlocking { repository.setShellSuAdbOnlyEnabled(false) }
+
+        assertTrue(applied)
+        assertEquals(
+            listOf("feature set shell_su_adb_only 0", "feature save"),
+            calls.readLines().filter { it.startsWith("feature") },
+        )
+    }
+
+    // a toggle that ksud refuses, for example because a module manages the feature, changed nothing: nothing is saved
+    @Test(timeout = 30_000)
+    fun refusedToggleIsReportedAsFailedAndNotSaved() {
+        ksud(setExit = 1)
+        val repository = KernelRepository(Application(), KsuCliRepository(context))
+
+        val applied = runBlocking { repository.setShellSuAdbOnlyEnabled(true) }
+
+        assertFalse(applied)
+        assertEquals(
+            listOf("feature set shell_su_adb_only 1"),
+            calls.readLines().filter { it.startsWith("feature") },
         )
     }
 }
