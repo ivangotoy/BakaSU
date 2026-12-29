@@ -291,7 +291,9 @@ check_managed_features() {
   done
 }
 
+# In the next two an empty IFS keeps names with blanks whole, a wildcard in $1 still works
 set_perm() {
+  local IFS=
   chown $2:$3 $1 || return 1
   chmod $4 $1 || return 1
   local CON=$5
@@ -300,11 +302,19 @@ set_perm() {
 }
 
 set_perm_recursive() {
-  find $1 -type d 2>/dev/null | while read dir; do
-    set_perm $dir $2 $3 $4 $6
+  local IFS=
+  find $1 -type d 2>/dev/null | while read -r dir; do
+    set_perm "$dir" $2 $3 $4 $6
   done
-  find $1 -type f -o -type l 2>/dev/null | while read file; do
-    set_perm $file $2 $3 $5 $6
+  find $1 -type f -o -type l 2>/dev/null | while read -r file; do
+    # follow a link only to a file of the module itself, never out of the module
+    if [ -L "$file" ]; then
+      case "$(readlink -f "$file")" in
+        "${MODPATH:-$1}"/*) [ -f "$file" ] || continue ;;
+        *) continue ;;
+      esac
+    fi
+    set_perm "$file" $2 $3 $5 $6
   done
 }
 
@@ -325,7 +335,7 @@ mark_replace() {
   # https://docs.kernel.org/filesystems/overlayfs.html#whiteouts-and-opaque-directories
   mkdir -p $1 2>/dev/null
   setfattr -n trusted.overlay.opaque -v y $1
-  chmod 644 $1
+  chmod 755 $1
 }
 
 request_size_check() {
@@ -340,7 +350,8 @@ boot_actions() { return; }
 
 # Require ZIPFILE to be set
 is_legacy_script() {
-  unzip -l "$ZIPFILE" install.sh | grep -q install.sh
+  # -qq: without the header, which holds the path of the zip
+  unzip -qql "$ZIPFILE" install.sh | grep -q install.sh
   return $?
 }
 
@@ -399,7 +410,7 @@ install_module() {
   mkdir -p $MODPATH
 
   if is_legacy_script; then
-    unzip -oj "$ZIPFILE" module.prop install.sh uninstall.sh 'common/*' -d $TMPDIR >&2
+    unzip -oj "$ZIPFILE" module.prop install.sh uninstall.sh 'common/*' -d $TMPDIR >&2 || abort "! Unable to extract zip file!"
 
     # Load install script
     . $TMPDIR/install.sh
@@ -421,11 +432,12 @@ install_module() {
     print_title "$MODNAME" "by $MODAUTH"
     print_title "Powered by KernelSU"
 
-    unzip -o "$ZIPFILE" customize.sh -d $MODPATH >&2
+    unzip -o "$ZIPFILE" customize.sh -d $MODPATH >&2 || abort "! Unable to extract zip file!"
 
     if ! grep -q '^SKIPUNZIP=1$' $MODPATH/customize.sh 2>/dev/null; then
       ui_print "- Extracting module files"
-      unzip -o "$ZIPFILE" -x 'META-INF/*' -d $MODPATH >&2
+      # customize.sh is there already; unzip would fail on it if it is a symlink
+      unzip -o "$ZIPFILE" -x 'META-INF/*' customize.sh -d $MODPATH >&2 || abort "! Unable to extract zip file!"
 
       # Default permissions
       set_perm_recursive $MODPATH 0 0 0755 0644
@@ -457,10 +469,7 @@ install_module() {
   handle_partition odm
 
   if $BOOTMODE; then
-    mktouch $NVBASE/modules/$MODID/update
-    rm -rf $NVBASE/modules/$MODID/remove 2>/dev/null
-    rm -rf $NVBASE/modules/$MODID/disable 2>/dev/null
-    cp -af $MODPATH/module.prop $NVBASE/modules/$MODID/module.prop
+    # ksud changes $NVBASE/modules/$MODID itself once the whole install has succeeded
 
     # Tell ksud to apply the module right away
     if [ "$MODULE_HOT_INSTALL_REQUEST" = "true" ]; then
