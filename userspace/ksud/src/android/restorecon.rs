@@ -1,7 +1,7 @@
-use std::path::Path;
+use std::{fs::File, os::fd::AsRawFd, path::Path};
 
 use anyhow::{Context, Ok, Result};
-use extattr::{Flags as XattrFlags, lsetxattr};
+use extattr::{Flags as XattrFlags, fsetxattr, lsetxattr};
 use jwalk::{Parallelism::Serial, WalkDir};
 
 use crate::defs;
@@ -20,6 +20,11 @@ pub fn lsetfilecon<P: AsRef<Path>>(path: P, con: &str) -> Result<()> {
         )
     })?;
     Ok(())
+}
+
+pub fn fsetfilecon(file: &File, con: &str) -> Result<()> {
+    fsetxattr(file.as_raw_fd(), SELINUX_XATTR, con, XattrFlags::empty())
+        .context("Failed to change SELinux context")
 }
 
 pub fn lgetfilecon<P: AsRef<Path>>(path: P) -> Result<String> {

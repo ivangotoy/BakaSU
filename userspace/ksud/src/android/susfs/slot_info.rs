@@ -4,6 +4,8 @@ use android_bootimg::parser::BootImage;
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
+use crate::boot_patch::without_stale_avb_footer;
+
 const BY_NAME_DIR: &str = "/dev/block/by-name";
 
 // Global verbose flag for debug output
@@ -102,8 +104,8 @@ fn extract_slot_kernel_info(path: &Path) -> Result<(String, String)> {
 
     log::debug!("Read boot image, size: {} bytes", image.len());
 
-    let boot =
-        BootImage::parse(&image).with_context(|| format!("failed to parse {}", path.display()))?;
+    let boot = BootImage::parse(without_stale_avb_footer(&image))
+        .with_context(|| format!("failed to parse {}", path.display()))?;
 
     log::debug!("Boot image parsed successfully");
 
