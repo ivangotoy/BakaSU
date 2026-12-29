@@ -1,7 +1,7 @@
-use std::os::unix::prelude::PermissionsExt;
+use std::os::unix::prelude::{AsRawFd, MetadataExt, PermissionsExt};
 use std::{
     ffi::{CStr, CString, c_char, c_void},
-    fs::{File, OpenOptions, Permissions, create_dir_all, remove_file, set_permissions, write},
+    fs::{File, OpenOptions, Permissions, create_dir_all, rename, set_permissions},
     io::{
         ErrorKind::{AlreadyExists, NotFound},
         Read, Seek, Write,
@@ -12,7 +12,8 @@ use std::{
 
 use anyhow::{Context, Error, Ok, Result, bail};
 use rustix::{
-    fs::{Mode, OFlags, open},
+    fs::{AtFlags, CWD, Mode, OFlags, linkat, open},
+    io::Errno,
     process,
     process::setpgid,
     stdio::{dup2_stderr, dup2_stdin, dup2_stdout},
@@ -114,15 +115,83 @@ pub fn ensure_binary<T: AsRef<Path>>(
         ensure_dir_exists(parent)?;
     }
 
-    if let Err(e) = remove_file(path.as_ref())
-        && e.kind() != NotFound
-    {
-        return Err(Error::from(e))
-            .with_context(|| format!("failed to unlink {}", path.as_ref().display()));
+    replace_binary(path.as_ref(), contents, None)
+}
+
+fn is_up_to_date(path: &Path, contents: &[u8], con: Option<&str>) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| {
+        meta.is_file()
+            && meta.mode() & 0o7777 == 0o755
+            && meta.uid() == process::geteuid().as_raw()
+            && meta.len() == contents.len() as u64
+    }) && con.is_none_or(|con| {
+        // the kernel counts the terminating NUL to the label
+        restorecon::lgetfilecon(path).is_ok_and(|old| old.trim_end_matches('\0') == con)
+    }) && std::fs::read(path).is_ok_and(|old| old == contents)
+}
+
+/// Puts an executable with `contents` (and the SELinux label `con`) at `path`. The old file is
+/// replaced only when the new one is complete and on disk: an interrupted write keeps the old one.
+fn replace_binary(path: &Path, contents: &[u8], con: Option<&str>) -> Result<()> {
+    // needs no free space for a second copy
+    if is_up_to_date(path, contents, con) {
+        return Ok(());
     }
 
-    write(&path, contents)?;
-    set_permissions(&path, Permissions::from_mode(0o755))?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    // without a name until it is complete: the kernel frees it when the write is cut off
+    let (mut file, named) = match open(
+        parent,
+        OFlags::TMPFILE | OFlags::WRONLY | OFlags::CLOEXEC,
+        Mode::RUSR | Mode::WUSR,
+    ) {
+        // not every filesystem can do that (/sdcard)
+        Err(Errno::OPNOTSUPP) => {
+            let (file, named) = tempfile::NamedTempFile::new_in(parent)?.into_parts();
+            (file, Some(named))
+        }
+        unnamed => (File::from(unnamed?), None),
+    };
+    let fd_path = format!("/proc/self/fd/{}", file.as_raw_fd());
+    file.write_all(contents)?;
+    set_permissions(&fd_path, Permissions::from_mode(0o755))?;
+    if let Some(con) = con {
+        restorecon::fsetfilecon(&file, con)?;
+    }
+    file.sync_all()?;
+
+    let failed = || format!("failed to replace {}", path.display());
+    if let Some(named) = named {
+        return named.persist(path).with_context(failed);
+    }
+
+    // A link cannot replace a file, so it takes a rename from a second name. That name is the same
+    // for all installs and always holds a complete file, so nobody has to delete a foreign one:
+    // one that is there (cut off before its rename, or about to do it) is moved on to `path`.
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let temp = parent.join(format!(".{name}.tmp"));
+    while let Err(e) = linkat(CWD, &fd_path, CWD, &temp, AtFlags::SYMLINK_FOLLOW) {
+        if e != Errno::EXIST {
+            return Err(e).with_context(failed);
+        }
+        if let Err(e) = rename(&temp, path)
+            && e.kind() != NotFound
+        {
+            return Err(e).with_context(failed);
+        }
+    }
+    // a file that is open for writing cannot be executed
+    drop(file);
+    if let Err(e) = rename(&temp, path)
+        // NotFound: another install has moved it to `path` already
+        && e.kind() != NotFound
+    {
+        let _ = std::fs::remove_file(&temp);
+        return Err(e).with_context(failed);
+    }
     Ok(())
 }
 
@@ -246,14 +315,14 @@ fn link_ksud_to_bin() -> Result<()> {
 
 pub fn install(libadbroot: Option<PathBuf>, data_path: Option<PathBuf>) -> Result<()> {
     ensure_dir_exists(defs::ADB_DIR)?;
-    let _ = std::fs::remove_file(defs::DAEMON_PATH);
-    std::fs::copy(
-        // We should use /proc/self/exe, DO NOT resolve the real path
-        // So that if someone execute /data/adb/ksud install, ksud won't be removed unexpectedly
-        "/proc/self/exe",
-        defs::DAEMON_PATH,
+    // We should use /proc/self/exe, DO NOT resolve the real path
+    // So that if someone execute /data/adb/ksud install, ksud won't be removed unexpectedly
+    let ksud = std::fs::read("/proc/self/exe")?;
+    replace_binary(
+        Path::new(defs::DAEMON_PATH),
+        &ksud,
+        Some(restorecon::KSU_CON),
     )?;
-    restorecon::lsetfilecon(defs::DAEMON_PATH, restorecon::KSU_CON)?;
     // install binary assets
     assets::ensure_binaries(false).with_context(|| "Failed to extract assets")?;
 
@@ -415,5 +484,174 @@ pub fn detach_process_group(use_init_pgrp: bool) {
     }
     if let Err(e2) = setpgid(None, None) {
         log::error!("failed to set process group: {e2:?}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Permissions, PermissionsExt, ensure_binary, set_permissions};
+    use std::{fs, io::Read, path::Path};
+
+    const EARLIER: &[u8] = b"earlier version";
+
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).unwrap().permissions().mode() & 0o7777
+    }
+
+    /// Runs `write` in a child process that cannot write a file beyond `limit` bytes, like on a
+    /// full disk. Returns whether `write` succeeded.
+    fn with_file_size_limit(limit: libc::rlim_t, write: impl FnOnce() -> bool) -> bool {
+        unsafe {
+            let pid = libc::fork();
+            assert!(pid >= 0);
+            if pid == 0 {
+                let limit = libc::rlimit {
+                    rlim_cur: limit,
+                    rlim_max: limit,
+                };
+                // without the signal the write fails with EFBIG
+                libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+                if libc::setrlimit(libc::RLIMIT_FSIZE, &raw const limit) != 0 {
+                    libc::_exit(2);
+                }
+                libc::_exit(i32::from(!write()));
+            }
+            let mut status = 0;
+            assert_eq!(libc::waitpid(pid, &raw mut status, 0), pid);
+            assert!(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) < 2);
+            libc::WEXITSTATUS(status) == 0
+        }
+    }
+
+    // every module script needs busybox: a rewrite that runs out of space must not cost it
+    #[test]
+    fn failed_rewrite_leaves_the_earlier_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("busybox");
+        fs::write(&path, EARLIER).unwrap();
+        set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
+
+        let contents = vec![7u8; 64 * 1024];
+        assert!(!with_file_size_limit(32 * 1024, || {
+            ensure_binary(&path, &contents, false).is_ok()
+        }));
+        assert!(
+            fs::read(&path).is_ok_and(|left| left == EARLIER),
+            "the earlier binary is gone"
+        );
+        assert_eq!(mode(&path), 0o755);
+    }
+
+    #[test]
+    fn rewrite_that_just_fits_succeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("busybox");
+        fs::write(&path, EARLIER).unwrap();
+
+        let contents = vec![7u8; 32 * 1024];
+        assert!(with_file_size_limit(32 * 1024, || {
+            ensure_binary(&path, &contents, false).is_ok()
+        }));
+        assert_eq!(fs::read(&path).unwrap(), contents);
+        assert_eq!(mode(&path), 0o755);
+    }
+
+    // what a cut-off write or another version left: only the whole content with mode 755 will do
+    #[test]
+    fn rewrite_replaces_whatever_was_there() {
+        let contents = b"bundled version";
+        for (earlier, earlier_mode) in [
+            (&contents[..], 0o755),
+            (&contents[..], 0o644),
+            (&contents[..contents.len() - 1], 0o755),
+            (b"bundled versioN", 0o755),
+            (b"bundled version and more", 0o755),
+            (b"", 0o644),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("busybox");
+            fs::write(&path, earlier).unwrap();
+            set_permissions(&path, Permissions::from_mode(earlier_mode)).unwrap();
+
+            ensure_binary(&path, contents, false).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), contents);
+            assert_eq!(mode(&path), 0o755);
+            // bin/ is in the PATH of the scripts: no second copy may stay in it
+            let files = fs::read_dir(dir.path()).unwrap();
+            let with_content = files.filter(|file| {
+                let file = file.as_ref().unwrap();
+                file.metadata().unwrap().len() > 0
+            });
+            assert_eq!(with_content.count(), 1);
+        }
+    }
+
+    // a script may still run from the earlier file
+    #[test]
+    fn rewrite_leaves_an_open_earlier_binary_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("busybox");
+        fs::write(&path, EARLIER).unwrap();
+        let mut running = fs::File::open(&path).unwrap();
+
+        ensure_binary(&path, b"bundled version", false).unwrap();
+
+        let mut content = Vec::new();
+        running.read_to_end(&mut content).unwrap();
+        assert_eq!(content, EARLIER);
+    }
+
+    // the app installs at every start, also when there is no room for a second copy
+    #[test]
+    fn same_binary_needs_no_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("busybox");
+        let contents = vec![7u8; 64 * 1024];
+        ensure_binary(&path, &contents, false).unwrap();
+
+        assert!(with_file_size_limit(0, || {
+            ensure_binary(&path, &contents, false).is_ok()
+        }));
+        assert_eq!(fs::read(&path).unwrap(), contents);
+        assert_eq!(mode(&path), 0o755);
+    }
+
+    #[test]
+    fn killed_rewrite_leaves_only_the_earlier_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("busybox");
+        fs::write(&path, EARLIER).unwrap();
+        let contents = vec![7u8; 64 * 1024];
+
+        unsafe {
+            let pid = libc::fork();
+            assert!(pid >= 0);
+            if pid == 0 {
+                let limit = libc::rlimit {
+                    rlim_cur: 32 * 1024,
+                    rlim_max: 32 * 1024,
+                };
+                // the write that passes the limit kills the process
+                libc::signal(libc::SIGXFSZ, libc::SIG_DFL);
+                libc::setrlimit(libc::RLIMIT_FSIZE, &raw const limit);
+                let _ = ensure_binary(&path, &contents, false);
+                libc::_exit(0);
+            }
+            let mut status = 0;
+            assert_eq!(libc::waitpid(pid, &raw mut status, 0), pid);
+            assert!(libc::WIFSIGNALED(status));
+        }
+        assert_eq!(fs::read(&path).unwrap(), EARLIER);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn missing_binary_is_unpacked_with_its_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ksu/bin/busybox");
+
+        ensure_binary(&path, b"bundled version", true).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"bundled version");
+        assert_eq!(mode(&path), 0o755);
     }
 }

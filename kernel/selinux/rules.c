@@ -522,10 +522,6 @@ static int apply_one_sepolicy_cmd(struct policydb *db, const struct sepol_data *
         if (ret < 0) {
             return ret;
         }
-        ret = sepol_require_not_all(args[4], "perm_set");
-        if (ret < 0) {
-            return ret;
-        }
 
         if (header->subcmd == KSU_SEPOLICY_SUBCMD_XPERM_ALLOW) {
             success = ksu_allowxperm(db, args[0], args[1], args[2], args[4]);

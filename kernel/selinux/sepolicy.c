@@ -605,9 +605,15 @@ static bool add_type_rule(struct policydb *db, const char *s, const char *t, con
 // *datum, struct hashtab_key_params key_params) 5.8.0: int
 // hashtab_insert(struct hashtab *h, void *k, void *d);
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0) || defined(KSU_COMPAT_HAS_HASHTAB_KEY_PARAMS)
+// Must match filenametr_hash() of the kernel, which searches the table with its own
 static u32 filenametr_hash(const void *k)
 {
     const struct filename_trans_key *ft = k;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0)
+    unsigned long salt = ft->ttype ^ ft->tclass;
+
+    return full_name_hash((void *)salt, ft->name, strlen(ft->name));
+#else
     unsigned long hash;
     unsigned int byte_num;
     unsigned char focus;
@@ -618,6 +624,7 @@ static u32 filenametr_hash(const void *k)
     while ((focus = ft->name[byte_num++]))
         hash = partial_name_hash(focus, hash);
     return hash;
+#endif
 }
 
 static int filenametr_cmp(const void *k1, const void *k2)

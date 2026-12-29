@@ -143,7 +143,7 @@ long ksu_handle_faccessat_sucompat_internal(int orig_nr, struct pt_regs *regs)
 
     char path[sizeof(su_path) + 1];
     memset(path, 0, sizeof(path));
-    strncpy_from_user_nofault(path, (const char __user *)PT_REGS_USER_PTR(regs, 2), sizeof(path));
+    strncpy_from_user(path, (const char __user *)PT_REGS_USER_PTR(regs, 2), sizeof(path));
 
     if (unlikely(!memcmp(path, su_path, sizeof(su_path)))) {
         old_cred = override_creds(ksu_cred);
@@ -178,7 +178,7 @@ long ksu_handle_stat_sucompat_internal(int orig_nr, struct pt_regs *regs)
 
     char path[sizeof(su_path) + 1];
     memset(path, 0, sizeof(path));
-    strncpy_from_user_nofault(path, (const char __user *)PT_REGS_USER_PTR(regs, 2), sizeof(path));
+    strncpy_from_user(path, (const char __user *)PT_REGS_USER_PTR(regs, 2), sizeof(path));
 
     if (unlikely(!memcmp(path, su_path, sizeof(su_path)))) {
         old_cred = override_creds(ksu_cred);
@@ -567,7 +567,7 @@ int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode,
     if (!ksu_is_allow_uid_for_current(ksu_get_uid_t(current_uid())))
         return 0;
 
-    ksu_strncpy_from_user_nofault(path, *filename_user, sizeof(path));
+    strncpy_from_user(path, *filename_user, sizeof(path));
 
     if (unlikely(!memcmp(path, su_path, sizeof(su_path)))) {
         old_cred = override_creds(ksu_cred);
@@ -652,7 +652,7 @@ int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags)
     if (!ksu_is_allow_uid_for_current(ksu_get_uid_t(current_uid())))
         return 0;
 
-    ksu_strncpy_from_user_nofault(path, *filename_user, sizeof(path));
+    strncpy_from_user(path, *filename_user, sizeof(path));
 
     if (unlikely(!memcmp(path, su_path, sizeof(su_path)))) {
         old_cred = override_creds(ksu_cred);
