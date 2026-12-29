@@ -28,7 +28,7 @@ class WebUiRepository(
 
     fun spawn(command: String, globalMnt: Boolean = true): WebUiProcess = ShellWebUiProcess(ksuCliRepository.createRootShell(globalMnt), command)
 
-    fun listModules(): String = ksuCliRepository.listModules()
+    fun listModules(): String = runCatching { ksuCliRepository.listModules() }.getOrDefault("[]")
 
     fun getModuleInfo(moduleId: String): WebUiModuleInfo? = ksuCliRepository.withNewRootShell(globalMnt = true) {
         val rootShell = this
