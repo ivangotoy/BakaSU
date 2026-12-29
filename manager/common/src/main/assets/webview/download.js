@@ -73,9 +73,7 @@
         ksu_download.save(base64, fileName);
     };
 
-    const handleDownload = async (anchor) => {
-        const url = new URL(anchor.href, location.href);
-        const fileName = anchor.download || url.pathname.split("/").pop().split("?")[0] || "download.bin";
+    const handleDownload = async (anchor, url, fileName) => {
         const isInternal = url.hostname === 'mui.kernelsu.org';
 
         if (url.hostname === INTERNAL_BLOB_HOST) {
@@ -104,12 +102,22 @@
         ksu_download.openExternal(url.href);
     };
 
+    // the manager reports what it was handed whole; a download that fails before that is reported from here
+    const startDownload = (anchor) => {
+        const url = new URL(anchor.href, location.href);
+        const fileName = anchor.download || url.pathname.split("/").pop().split("?")[0] || "download.bin";
+        handleDownload(anchor, url, fileName).catch((error) => {
+            console.error('KernelSU download failed', error);
+            ksu_download.reportFailure(fileName);
+        });
+    };
+
     document.addEventListener('click', (event) => {
         const anchor = event.target.closest('a[download]');
         if (!anchor || !anchor.href) return;
         if (new URL(anchor.href, location.href).hostname === INTERNAL_BLOB_HOST) return;
         event.preventDefault();
-        handleDownload(anchor).catch((error) => console.error('KernelSU download failed', error));
+        startDownload(anchor);
     }, true);
 
     const originalClick = HTMLAnchorElement.prototype.click;
@@ -118,7 +126,7 @@
             if (new URL(this.href, location.href).hostname === INTERNAL_BLOB_HOST) {
                 return originalClick.apply(this, arguments);
             }
-            handleDownload(this).catch((error) => console.error('KernelSU download failed', error));
+            startDownload(this);
             return;
         }
         return originalClick.apply(this, arguments);

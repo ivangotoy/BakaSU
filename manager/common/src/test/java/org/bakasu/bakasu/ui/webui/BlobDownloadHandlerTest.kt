@@ -10,6 +10,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -63,6 +64,33 @@ class BlobDownloadHandlerTest {
 
         assertEquals(0, cacheDir.listFiles()!!.size)
         assertFalse(BlobDownloadHandler.writeChunk(url, Base64.encodeToString(byteArrayOf(9), Base64.NO_WRAP)))
+    }
+
+    // a chunk that cannot be written ends the session: no spool file stays and it cannot be completed
+    @Test
+    fun failedChunkEndsTheSession() {
+        val url = BlobDownloadHandler.registerBlobDownload("c.bin", null, cacheDir)
+        assertTrue(BlobDownloadHandler.writeChunk(url, Base64.encodeToString(byteArrayOf(1), Base64.NO_WRAP)))
+
+        assertFalse(BlobDownloadHandler.writeChunk(url, "A"))
+
+        assertEquals(0, cacheDir.listFiles()!!.size)
+        assertFalse(BlobDownloadHandler.writeChunk(url, Base64.encodeToString(byteArrayOf(2), Base64.NO_WRAP)))
+        assertNull(BlobDownloadHandler.completeDownload(url))
+    }
+
+    // the finished file is being published: a late chunk or a second end must not touch it
+    @Test
+    fun lateCallsLeaveAFinishedDownloadAlone() {
+        val url = BlobDownloadHandler.registerBlobDownload("d.bin", null, cacheDir)
+        assertTrue(BlobDownloadHandler.writeChunk(url, Base64.encodeToString(byteArrayOf(1, 2), Base64.NO_WRAP)))
+        val done = BlobDownloadHandler.completeDownload(url)!!
+
+        assertFalse(BlobDownloadHandler.writeChunk(url, Base64.encodeToString(byteArrayOf(3), Base64.NO_WRAP)))
+        assertNull(BlobDownloadHandler.completeDownload(url))
+
+        assertArrayEquals(byteArrayOf(1, 2), done.file.readBytes())
+        BlobDownloadHandler.cancelDownload(url)
     }
 
     // the stale sweep keeps a session that is still being written, however old it is
