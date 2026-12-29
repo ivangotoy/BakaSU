@@ -37,13 +37,15 @@ fun AppProfileConfig(
     onChooseTemplate: () -> Unit,
 ) {
     var draft by rememberSaveable(profile.name, profile.currentUid) { mutableStateOf(profile) }
-    var shownRules by rememberSaveable(profile.name, profile.currentUid) { mutableStateOf(profile.rules) }
+    var rulesCleared by rememberSaveable(profile.name, profile.currentUid) { mutableStateOf(false) }
     LaunchedEffect(profile.rules) {
         // Rules first read after the page opened were not cleared here: saving the draft would erase them.
-        if (shownRules.isEmpty() && draft.rules.isEmpty()) draft = draft.copy(rules = profile.rules)
-        if (profile.rules.isNotEmpty()) shownRules = profile.rules
+        if (draft.rules.isEmpty() && !rulesCleared) draft = draft.copy(rules = profile.rules)
     }
-    val updateDraft: (AppProfile) -> Unit = { draft = it }
+    val updateDraft: (AppProfile) -> Unit = {
+        rulesCleared = it.rules.isEmpty() && (rulesCleared || profile.rules.isNotEmpty())
+        draft = it
+    }
     val rulesChanged = draft.rules != profile.rules
     LaunchedEffect(draft.rules, rulesChanged) {
         if (rulesChanged) onValidateSepolicy(draft.rules)
