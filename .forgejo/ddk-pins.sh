@@ -21,7 +21,7 @@ for i, line in enumerate(lines):
     for sub in lines[i + 1:]:
         if sub.strip() and len(sub) - len(sub.lstrip()) <= len(m.group(1)):
             break
-        k = re.fullmatch(r"\s*-\s*['\"]?([^'\"\s]+)['\"]?\s*", sub)
+        k = re.fullmatch(r"\s*-\s*['\"]?([^'\"\s]+)['\"]?(?:\s+#.*)?\s*", sub)
         if k:
             if not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", k.group(1)):
                 sys.exit(f"bad kmi name {k.group(1)!r}")

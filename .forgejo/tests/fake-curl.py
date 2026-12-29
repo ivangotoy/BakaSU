@@ -2,10 +2,13 @@
 """Test stub for curl: a fake Forgejo release API kept in files under $FAKE_FORGE.
 
 Understands the curl calls of .forgejo/manager-ci.sh and .forgejo/ddk-pins.sh (-X, -H, -d, -F name=@file, -o, -w,
---fail-with-body, -L). Every call is appended to $FAKE_FORGE/argv.log (one JSON list per line).
+--fail-with-body, -f, --retry, -L). Every call is appended to $FAKE_FORGE/argv.log (one JSON list per line).
 State: releases.json, tags.json, assets/<id>. Fault injection (environment):
   FAKE_FAIL="<METHOD> <path suffix>"        fail that request before it is applied
   FAKE_LOSE_REPLY="<METHOD> <path suffix>"  apply that request, then fail as if the reply was lost
+  FAKE_BUSY="<METHOD> <path suffix>"        the first such request that would succeed gets a 502 page instead;
+                                            with --retry the next try is answered (what the failed try wrote
+                                            stays on stdout, a file named by -o starts again)
   FAKE_CORRUPT_DOWNLOAD=1                   attachment downloads return other bytes
   FAKE_ASSET_URL=<url>                      browser_download_url to report
   FAKE_RUSTUP_INIT=<file>                   bytes served for a static.rust-lang.org download
@@ -33,7 +36,7 @@ def save(name, value):
     json.dump(value, open(os.path.join(forge, name), "w"))
 
 
-method, headers, data, form, out, wfmt, fail_body = "GET", [], None, None, None, None, False
+method, headers, data, form, out, wfmt, fail_body, fail, retry = "GET", [], None, None, None, None, False, False, 0
 url, i = None, 0
 while i < len(argv):
     a = argv[i]
@@ -52,9 +55,13 @@ while i < len(argv):
             out = v
         elif a == "-w":
             wfmt = v
+        elif a == "--retry":
+            retry = int(v)
         continue
     if a == "--fail-with-body":
         fail_body = True
+    elif a == "--fail" or re.fullmatch(r"-[A-Za-z]*f[A-Za-z]*", a):
+        fail = True
     elif not a.startswith("-"):
         url = a
     i += 1
@@ -102,13 +109,17 @@ if auth != "token " + os.environ["FAKE_TOKEN"]:
 def reply(code, body=b""):
     if isinstance(body, (dict, list)):
         body = json.dumps(body).encode()
-    if out and out != "/dev/null":
+    if fail and code >= 400:
+        body = b""
+    if out and out not in ("/dev/null", "-"):
         open(out, "wb").write(body)
-    elif not out:
+    elif out != "/dev/null":
         sys.stdout.buffer.write(body)
+    if code == 502 and retry:
+        return
     if wfmt:
         sys.stdout.write(wfmt.replace("%{http_code}", str(code)))
-    sys.exit(22 if fail_body and code >= 400 else 0)
+    sys.exit(22 if (fail_body or fail) and code >= 400 else 0)
 
 
 def fault(var):
@@ -141,6 +152,17 @@ if route[:2] == ["releases", "tags"] and method == "GET":
 elif route == ["tags", route[-1]] and method == "GET":
     if route[1] in tags:
         code, body = 200, {"name": route[1], "commit": {"sha": tags[route[1]]}}
+elif route[:2] == ["releases", "tags"] and method == "DELETE":
+    hit = [k for k, r in releases.items() if r["tag_name"] == route[2]]
+    if hit:
+        del releases[hit[0]]
+        code, body = 204, b""
+elif route == ["releases"] and method == "GET":  # newest first, 30 a page, at most 50
+    query = dict(re.findall(r"[?&]([^=&]+)=([^&]*)", path))
+    limit, page = min(int(query.get("limit", 30)), 50), int(query.get("page", 1))
+    draft = {"true": True, "false": False}.get(query.get("draft"))
+    listed = [r for r in reversed(list(releases.values())) if draft is None or r["draft"] == draft]
+    code, body = 200, listed[(page - 1) * limit:page * limit]
 elif route == ["releases"] and method == "POST":
     req = json.loads(data)
     rid = str(len(releases) + 7)
@@ -169,6 +191,9 @@ elif len(route) == 3 and route[0] == "releases" and route[2] == "assets" and met
 elif route[:2] == ["releases", route[1]] and route[2:4] == ["assets", "3"] and method == "GET":
     url_ = os.environ.get("FAKE_ASSET_URL", server + "/attachments/a" + route[1])
     code, body = 200, {"id": 3, "browser_download_url": url_}
+if code < 400 and fault("FAKE_BUSY") and not os.path.exists(os.path.join(forge, "was-busy")):
+    save("was-busy", True)
+    reply(502, b"<html><h1>502 Bad Gateway</h1></html>\n")  # nothing is saved; comes back only with --retry
 save("releases.json", releases)
 save("tags.json", tags)
 if lose:
