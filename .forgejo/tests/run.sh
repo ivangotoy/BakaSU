@@ -504,6 +504,9 @@ check "prepare-user: a KMI list in build-lkm.yml other than the pinned images is
      && ! grep -qE "^(curl|git fetch) " "$W/logs/argv" && [ ! -e "$W/dc-b8" ]'
 ddkcase b9 "$REL" fixture-b fixture-a; b9=$?
 check "prepare-user: workflows matching the pins (KMIs in any order) pass the check" '[ "$b9" = 0 ]'
+ddkcase b12 "$REL" fixture-a fixture-b "fixture-c # new"; b12=$?
+check "prepare-user: a new KMI with a comment behind it is refused before any fetch" \
+    '[ "$b12" != 0 ] && ! grep -qE "^(curl|git fetch) " "$W/logs/argv" && [ ! -e "$W/dc-b12" ]'
 
 echo "--- ddk-pins.sh: pins for a DDK release, from the registry"
 mkdir -p "$W/ghcr-tags" "$W/pins/.github/workflows"
@@ -533,6 +536,11 @@ printf '%s\n' "$INDEX" > "$W/ghcr-tags/fixture-c-20261202"
 check "ddk-pins.sh: a tag naming an image index is pinned by its linux/amd64 image manifest, fetched by digest" \
     '[ "$pinsi" = 0 ] && grep -qx "fixture-c@$GOOD" "$W/logs/pins-index" && ! grep -q "$INDEX" "$W/logs/pins-index" \
      && grep -q "^curl .*ghcr.io/v2/ylarod/ddk-min/manifests/$GOOD$" "$W/logs/argv"'
+mkwf "$W/pins" 20261202 fixture-a "fixture-c # new"
+( cd "$W" && env FAKE_GHCR="$W/ghcr" FAKE_GHCR_TAGS="$W/ghcr-tags" bash "$TREE/.forgejo/ddk-pins.sh" 20261202 "$W/pins" ) \
+    > "$W/logs/pins-comment" 2> "$W/logs/pins-comment.err"; pinsc=$?
+check "ddk-pins.sh: a KMI with a comment behind it is never left out of the pins without an error" \
+    '[ "$pinsc" != 0 ] || grep -qx "fixture-c@$GOOD" "$W/logs/pins-comment"'
 
 git clone -q "$W/b3" "$W/b10"
 : > "$W/logs/argv"
@@ -604,8 +612,11 @@ ok() { [ "$(cat "$W/r/$1/rc")" = 0 ]; }
 failed() { [ "$(cat "$W/r/$1/rc")" != 0 ]; }
 said() { grep -qF -- "$2" "$W/r/$1/log"; }
 main_is() { [ "$(cat "$W/r/$1/main")" = "$2" ]; }
+# seedrel <tag>...: published releases that are on the forge before the run
+seedrel() { python3 -I -c 'import json,sys;print(json.dumps({str(i):{"id":i,"tag_name":t,"draft":False} for i,t in enumerate(sys.argv[1:],1)}))' "$@" > "$FAKE_FORGE/releases.json"; }
 nrel() { python3 -I -c 'import json,sys,os;p=sys.argv[1]+"/releases.json";print(len(json.load(open(p))) if os.path.exists(p) else 0)' "$W/forge"; }
-rel() { python3 -I -c 'import json,sys;r=list(json.load(open(sys.argv[1]+"/releases.json")).values())[0];print(r.get(sys.argv[2]))' "$W/forge" "$1"; }
+# rel <key>: of the newest release
+rel() { python3 -I -c 'import json,sys;r=list(json.load(open(sys.argv[1]+"/releases.json")).values())[-1];print(r.get(sys.argv[2]))' "$W/forge" "$1"; }
 tagsha() { python3 -I -c 'import json,sys,os;p=sys.argv[1]+"/tags.json";print(json.load(open(p)).get(sys.argv[2],"") if os.path.exists(p) else "")' "$W/forge" "$1"; }
 notoken() { ! grep -qF -- "$TOKEN" "$W/r/$1/argv" "$W/r/$1/log"; }
 
@@ -624,7 +635,7 @@ check "release: body names the DDK release and the KMI of every embedded module"
     '[ -n "$kmis_want" ] && rel body | grep -qx "Kernel modules (DDK $REL): ${kmis_want% }"'
 check "release: curl reads the token from a header file" 'grep -q "^curl .* -H @" "$W/r/ok/argv"'
 check "release: reads are retried, writes are not" \
-    'grep -q "^curl .* --retry 3 -X GET " "$W/r/ok/argv" && ! grep -qE "^curl .* --retry .* -X (POST|PATCH|DELETE) " "$W/r/ok/argv"'
+    'grep -q "^curl .* --retry 3 .*-X GET " "$W/r/ok/argv" && ! grep -qE "^curl .* --retry .* -X (POST|PATCH|DELETE) " "$W/r/ok/argv"'
 
 RCI="$W/ci-rel1024.sh" PREP='printf "v4.2.0 beta/x" > "$W/fake-version-name"' rcase ok-1024 "$B" "$U0" "$W/a1024.apk"
 check "release: 1024-byte cert accepted" 'ok ok-1024 && main_is ok-1024 "$B"'
@@ -648,6 +659,10 @@ check "release: existing tag refused" 'failed tag-exists && said tag-exists "tag
 PREP='printf "{\"7\": {\"id\": 7, \"tag_name\": \"v4.2.0-rc3-ci9\", \"draft\": false}}" > "$FAKE_FORGE/releases.json"' \
     rcase rel-exists "$B" "$U0" "$W/a735.apk"
 check "release: existing release refused" 'failed rel-exists && said rel-exists "release v4.2.0-rc3-ci9 exists"'
+PREP='printf "{\"7\": {\"id\": 7, \"tag_name\": \"v4.2.0-rc3-ci9\", \"draft\": true}}" > "$FAKE_FORGE/releases.json"' \
+    rcase draft-exists "$B" "$U0" "$W/a735.apk"
+check "release: a draft with this tag that the run did not make is refused and not deleted" \
+    'failed draft-exists && [ "$(nrel)" = 1 ] && ! grep -qE "^curl .* -X (POST|DELETE) " "$W/r/draft-exists/argv"'
 rcase base-unknown "$X" "$U0" "$W/a735.apk" BASE_SHA="$X"
 check "release: a dispatched commit the fork main does not have is refused, no release" \
     'failed base-unknown && said base-unknown "base $X not in main" && [ "$(nrel)" = 0 ] && ! grep -q "^curl .* -X POST " "$W/r/base-unknown/argv"'
@@ -688,6 +703,16 @@ check "release: download-back mismatch deletes the draft, main unchanged" \
 rcase lost-publish "$B" "$U0" "$W/a735.apk" FAKE_LOSE_REPLY="PATCH /releases/7"
 check "release: publish applied but reply lost keeps the release" \
     'failed lost-publish && said lost-publish "not deleted (draft state '"'False'"')" && [ "$(nrel)" = 1 ] && [ "$(rel draft)" = False ]'
+rcase lost-create "$B" "$U0" "$W/a735.apk" FAKE_LOSE_REPLY="POST /releases"
+check "release: draft created but reply lost leaves no draft on the forge" \
+    '{ failed lost-create && [ "$(nrel)" = 0 ]; } || { ok lost-create && [ "$(rel draft)" = False ]; }'
+rcase busy-asset "$B" "$U0" "$W/a735.apk" FAKE_BUSY="GET /assets/3"
+check "release: one 502 to a read before publishing is retried and the release published" 'ok busy-asset && [ "$(rel draft)" = False ]'
+rcase busy-tag "$B" "$U0" "$W/a735.apk" FAKE_BUSY="GET /tags/v4.2.0-rc3-ci9"
+check "release: one 502 to the read of the published tag is retried" 'ok busy-tag && said busy-tag "published v4.2.0-rc3-ci9"'
+rcase busy-upload "$B" "$U0" "$W/a735.apk" FAKE_BUSY="POST /assets"
+check "release: a 502 to the upload is not retried, the draft is deleted" \
+    'failed busy-upload && [ "$(nrel)" = 0 ] && [ "$(grep -c "^curl .* -X POST .*/assets" "$W/r/busy-upload/argv")" = 1 ]'
 rcase upload-fail "$B" "$U0" "$W/a735.apk" FAKE_FAIL="POST /assets"
 check "release: failed upload deletes the draft" 'failed upload-fail && said upload-fail "deleting draft release" && [ "$(nrel)" = 0 ]'
 rcase tag-moved "$B" "$U0" "$W/a735.apk" FAKE_TAG_SHA="$U0"
@@ -699,7 +724,8 @@ rcase repo-asset "$B" "$U0" "$W/a735.apk" FAKE_ASSET_URL="$SERVER/owner/BakaSU/r
 check "release: asset URL in the repository download path of the forge accepted" 'ok repo-asset && said repo-asset "downloading back $SERVER/owner/"'
 # previous release: -ci10 (highest N in the dispatched commit), not -rc3-ci8 (higher by version
 # sort), -ci11 (at the dispatched commit) or -ci12 (not in it)
-PREP='git -C "$W/f" push -q "$W/origin.git" "$N3:refs/heads/main" "$B:refs/tags/v4.2.0-rc3-ci8" \
+PREP='seedrel v4.2.0-rc3-ci8 v4.2.0-ci10 v4.2.0-ci11 v4.2.0-ci12
+    git -C "$W/f" push -q "$W/origin.git" "$N3:refs/heads/main" "$B:refs/tags/v4.2.0-rc3-ci8" \
     "$N1:refs/tags/v4.2.0-ci10" "$N3:refs/tags/v4.2.0-ci11" "$NS:refs/tags/v4.2.0-ci12"' \
     rcase notes "$N3" "$U0" "$W/a735.apk" BASE_SHA="$N3"
 notes_want="$(printf 'Changes since v4.2.0-ci10:\n```\n%s fork change three\n%s fork change two\n```' "${N3:0:12}" "${N2:0:12}")"
@@ -707,11 +733,17 @@ check "release: body ends with the first-parent commits since the previous fork 
     'ok notes && rel body | head -n 1 | grep -q "^BakaSU manager " && [ "$(rel body | tail -n 5)" = "$notes_want" ]'
 check "release: the module line comes before the commit list" \
     '[ "$(rel body | grep -n -e "^Kernel modules (DDK " -e "^Changes since " | cut -d: -f2 | cut -c1-6 | tr "\n" " ")" = "Kernel Change " ]'
+PREP='seedrel v4.2.0-ci8
+    git -C "$W/f" push -q "$W/origin.git" "$N3:refs/heads/main" "$B:refs/tags/v4.2.0-ci8" "$N1:refs/tags/v4.2.0-ci10"' \
+    rcase notes-deleted "$N3" "$U0" "$W/a735.apk" BASE_SHA="$N3"
+notes_want="$(printf 'Changes since v4.2.0-ci8:\n```\n%s fork change three\n%s fork change two\n%s fork change one\n```' "${N3:0:12}" "${N2:0:12}" "${N1:0:12}")"
+check "release: the commit list starts at the previous release, not at the tag left by a deleted one" \
+    'ok notes-deleted && [ "$(rel body | tail -n 6)" = "$notes_want" ]'
 PREP='git -C "$W/f" push -q "$W/origin.git" "$N3:refs/heads/main" "$N1:refs/tags/v4.2.0-ci10"' \
     rcase notes-fetch-fail "$N3" "$U0" "$W/a735.apk" BASE_SHA="$N3" FAKE_GIT_FAIL="origin +refs/tags/"
 check "release: a failed fetch of the fork tags publishes the release without the commit list" \
     'ok notes-fetch-fail && said notes-fetch-fail FAKE_GIT_FAIL && [ "$(nrel)" = 1 ] && [ "$(rel draft)" = False ] && ! rel body | grep -q "Changes since"'
-PREP='git -C "$W/f" push -q "$W/origin.git" "$NB:refs/heads/main" "$B:refs/tags/v4.2.0-ci10"' \
+PREP='seedrel v4.2.0-ci10; git -C "$W/f" push -q "$W/origin.git" "$NB:refs/heads/main" "$B:refs/tags/v4.2.0-ci10"' \
     rcase notes-cap "$NB" "$U0" "$W/a735.apk" BASE_SHA="$NB"
 check "release: the body lists the newest 50 commits and how many more" \
     'ok notes-cap && [ "$(rel body | grep -c " bulk ")" = 50 ] && rel body | grep -qx "${NB:0:12} bulk 51" && rel body | grep -qx "and 1 more"'

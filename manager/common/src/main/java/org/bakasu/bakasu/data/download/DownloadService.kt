@@ -104,6 +104,7 @@ class DownloadService : Service() {
     private val serviceScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
     private lateinit var notificationManager: NotificationManager
     private var foregroundDownloadId: Int? = null
+    private var lastStartId = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -114,6 +115,7 @@ class DownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         when (intent?.action) {
             ACTION_DOWNLOAD -> {
                 val url = intent.getStringExtra(EXTRA_URL) ?: return START_NOT_STICKY
@@ -169,14 +171,12 @@ class DownloadService : Service() {
 
             ACTION_CANCEL -> {
                 val downloadId = intent.getIntExtra(EXTRA_DOWNLOAD_ID, -1)
-                if (downloadId != -1) {
+                if (downloadId != -1 && downloadRepository.markCancelled(downloadId)) {
                     activeCalls.remove(downloadId)?.cancel()
                     activeJobs[downloadId]?.cancel()
                     activeJobs.remove(downloadId)
                     lastNotifiedProgress.remove(downloadId)
                     notificationManager.cancel(downloadId)
-                    downloadRepository.markFailed(downloadId, "Cancelled")
-                    stopForegroundIfIdle()
                 }
             }
 
@@ -188,15 +188,6 @@ class DownloadService : Service() {
                             activeCalls[downloadId]?.cancel()
                             activeJobs[downloadId]?.cancelAndJoin()
                             withContext(Dispatchers.Main.immediate) {
-                                // A foreground notification cannot be cancelled until its service role ends.
-                                if (foregroundDownloadId == downloadId) {
-                                    stopForeground(STOP_FOREGROUND_REMOVE)
-                                    foregroundDownloadId = null
-                                    activeJobs.entries.firstOrNull { it.value.isActive && it.key !in removingIds }
-                                        ?.key?.let { nextId ->
-                                            downloadRepository.downloads.value[nextId]?.let { startForegroundDownload(nextId, it.fileName, it.progress) }
-                                        }
-                                }
                                 lastNotifiedProgress.remove(downloadId)
                                 notificationManager.cancel(downloadId)
                                 notificationManager.cancel(COMPLETION_NOTIFICATION_ID_BASE + downloadId)
@@ -223,9 +214,14 @@ class DownloadService : Service() {
                     } else {
                         file.delete()
                     }
+                    // by file: numbers begin again after a restart, and two entries can have the same file
+                    val uri = Uri.fromFile(file).toString()
+                    downloadRepository.downloads.value.values.filter { it.status == DownloadStatus.COMPLETED && it.resultUri == uri }
+                        .forEach { downloadRepository.removeRecord(it.id) }
                 }
             }
         }
+        stopForegroundIfIdle()
         return START_NOT_STICKY
     }
 
@@ -266,6 +262,8 @@ class DownloadService : Service() {
                     buildFailureNotification(target.name),
                 )
             } finally {
+                // a progress report may have come after Cancel removed the notification
+                notificationManager.cancel(id)
                 activeJobs.remove(id)
                 lastNotifiedProgress.remove(id)
                 stopForegroundIfIdle()
@@ -389,6 +387,8 @@ class DownloadService : Service() {
                     buildFailureNotification(target.name),
                 )
             } finally {
+                // a progress report may have come after Cancel removed the notification
+                notificationManager.cancel(id)
                 activeJobs.remove(id)
                 lastNotifiedProgress.remove(id)
                 stopForegroundIfIdle()
@@ -618,10 +618,20 @@ class DownloadService : Service() {
         notificationManager.createNotificationChannel(channel)
     }
 
+    // On the main thread, in turn with onStartCommand; a start that is still on its way keeps the service.
     private fun stopForegroundIfIdle() {
-        if (removingIds.isEmpty() && activeJobs.values.none { it.isActive }) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+        serviceScope.launch(Dispatchers.Main.immediate) {
+            val running = activeJobs.filter { it.value.isActive && it.key !in removingIds }.keys
+            if (running.isEmpty() && removingIds.isEmpty()) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelfResult(lastStartId)
+                return@launch
+            }
+            // The notification of the foreground cannot be cancelled: a running download takes it over. Not after
+            // stopForeground, or Android refuses startForeground while the app is in the background.
+            if (foregroundDownloadId in running) return@launch
+            val next = running.firstNotNullOfOrNull { downloadRepository.downloads.value[it] } ?: return@launch
+            startForegroundDownload(next.id, next.fileName, next.progress)
         }
     }
 
