@@ -218,6 +218,9 @@ pub fn on_services() {
 }
 
 pub fn on_boot_completed() {
+    // The runner counts every boot, also one with another UAPI version
+    crate::android::preinit::on_boot_completed();
+
     if let Err(e) = ksucalls::ensure_uapi_version_matched() {
         error!("{e:#}, skip on_boot_completed");
         return;
@@ -225,8 +228,6 @@ pub fn on_boot_completed() {
 
     ksucalls::report_boot_complete();
     info!("on_boot_completed triggered!");
-
-    crate::android::preinit::on_boot_completed();
 
     run_stage("boot-completed", ScriptWait::NoWait);
     // Load susfs boot-completed

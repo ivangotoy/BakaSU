@@ -17,7 +17,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use chrono::{Days, Local, NaiveDate};
+use chrono::{Datelike, Days, Local, NaiveDate};
 
 use crate::{
     android::{ksucalls, module::module_config, utils},
@@ -206,7 +206,7 @@ impl SulogdLockGuard {
 impl DailyLogWriter {
     fn open() -> Result<Self> {
         ensure_private_dir_exists(Path::new(defs::LOG_DIR))?;
-        let config = ensure_sulog_config()?;
+        let config = ensure_sulog_config();
         cleanup_expired_logs(config.retention_days)?;
         let current_day = current_log_day();
         let (current_index, current_size, writer) =
@@ -224,7 +224,7 @@ impl DailyLogWriter {
         let current_day = current_log_day();
         let next_write_len = u64::try_from(next_write_len).context("invalid log line length")?;
         if current_day != self.current_day {
-            let config = ensure_sulog_config()?;
+            let config = ensure_sulog_config();
             cleanup_expired_logs(config.retention_days)?;
             let (current_index, current_size, writer) =
                 open_log_writer_for_day(&current_day, config.max_file_size)?;
@@ -321,19 +321,25 @@ fn ensure_config_value(key: &str, default_value: u64) -> Result<String> {
     Ok(default_value)
 }
 
-fn ensure_sulog_config() -> Result<SulogConfig> {
-    let retention_days = parse_retention_days(&ensure_config_value(
-        SULOG_RETENTION_CONFIG_KEY,
-        DEFAULT_SULOG_RETENTION_DAYS,
-    )?)?;
-    let max_file_size = parse_max_file_size(&ensure_config_value(
-        SULOG_MAX_FILE_SIZE_CONFIG_KEY,
-        DEFAULT_SULOG_MAX_FILE_SIZE,
-    )?)?;
-    Ok(SulogConfig {
+fn ensure_sulog_config() -> SulogConfig {
+    let retention_days =
+        ensure_config_value(SULOG_RETENTION_CONFIG_KEY, DEFAULT_SULOG_RETENTION_DAYS)
+            .and_then(|value| parse_retention_days(&value))
+            .unwrap_or_else(|err| {
+                log::warn!("{err:#}, using {DEFAULT_SULOG_RETENTION_DAYS}");
+                DEFAULT_SULOG_RETENTION_DAYS
+            });
+    let max_file_size =
+        ensure_config_value(SULOG_MAX_FILE_SIZE_CONFIG_KEY, DEFAULT_SULOG_MAX_FILE_SIZE)
+            .and_then(|value| parse_max_file_size(&value))
+            .unwrap_or_else(|err| {
+                log::warn!("{err:#}, using {DEFAULT_SULOG_MAX_FILE_SIZE}");
+                DEFAULT_SULOG_MAX_FILE_SIZE
+            });
+    SulogConfig {
         retention_days,
         max_file_size,
-    })
+    }
 }
 
 fn parse_log_date_from_path(path: &Path) -> Option<NaiveDate> {
@@ -368,7 +374,9 @@ fn cleanup_expired_logs(retention_days: u64) -> Result<()> {
     let today = Local::now().date_naive();
     let cutoff = today
         .checked_sub_days(Days::new(retention_days.saturating_sub(1)))
-        .context("failed to compute sulog retention cutoff")?;
+        .unwrap_or(NaiveDate::MIN);
+    // Some clocks stand in 1970 until they are set: such a date tells no age once they are right
+    let clock_unset = |date: NaiveDate| date.year() < 2020;
 
     for entry in
         fs::read_dir(log_dir).with_context(|| format!("failed to read {}", log_dir.display()))?
@@ -379,7 +387,7 @@ fn cleanup_expired_logs(retention_days: u64) -> Result<()> {
             continue;
         };
 
-        if log_date < cutoff {
+        if log_date < cutoff && clock_unset(log_date) == clock_unset(today) {
             fs::remove_file(&path)
                 .with_context(|| format!("failed to remove expired sulog {}", path.display()))?;
             log::info!(
