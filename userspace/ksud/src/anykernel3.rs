@@ -158,6 +158,8 @@ mod android {
     };
 
     use anyhow::{Context, Result, ensure};
+    use log::warn;
+    use rustix::io::{FdFlags, fcntl_setfd};
     use tempfile::{Builder, TempDir};
 
     use crate::{
@@ -166,8 +168,26 @@ mod android {
             Slot, UPDATE_BINARY_ENTRY, combine_results, ensure_installer_success,
             forward_installer_output, installer_arguments, run_then_restore, select_update_binary,
         },
-        assets, banner, defs,
+        assets, banner, defs, file_lock,
     };
+
+    const TEMP_DIR_PREFIX: &str = "anykernel3-";
+
+    const extern "C" fn ignore_signal(_: libc::c_int) {}
+
+    /// Ctrl+C, Ctrl+\, a closed terminal or a plain kill must not end ksud before the slot is
+    /// put back.
+    /// A handler instead of `SIG_IGN`, because exec resets it: the installer still gets them.
+    fn outlive_signals() {
+        for signal in [libc::SIGINT, libc::SIGQUIT, libc::SIGTERM, libc::SIGHUP] {
+            unsafe {
+                // Already ignored (nohup): the installer has to inherit that
+                if libc::signal(signal, ignore_signal as *const () as usize) == libc::SIG_IGN {
+                    libc::signal(signal, libc::SIG_IGN);
+                }
+            }
+        }
+    }
 
     struct SlotOverride {
         original: String,
@@ -180,6 +200,7 @@ mod android {
                 .filter(|value| !value.is_empty())
                 .context("ro.boot.slot_suffix is unavailable; cannot select an A/B slot")?;
 
+            outlive_signals();
             if let Err(set_error) =
                 resetprop::set_property_direct("ro.boot.slot_suffix", slot.suffix())
             {
@@ -360,8 +381,15 @@ mod android {
 
         utils::ensure_dir_exists(defs::WORKING_DIR)
             .context("failed to create the KernelSU working directory")?;
+        // Inherited by the installer, which can outlive ksud and still needs its folder then
+        let lock = File::create(defs::ANYKERNEL3_LOCK_PATH)
+            .context("failed to create the AnyKernel3 lock file")?;
+        lock.lock_shared()
+            .context("failed to lock the AnyKernel3 lock file")?;
+        fcntl_setfd(&lock, FdFlags::empty())
+            .context("failed to share the AnyKernel3 lock with the installer")?;
         let temp_dir = Builder::new()
-            .prefix("anykernel3-")
+            .prefix(TEMP_DIR_PREFIX)
             .tempdir_in(defs::WORKING_DIR)
             .context("failed to create the AnyKernel3 working directory")?;
 
@@ -377,6 +405,51 @@ mod android {
         println!("- Done!");
         Ok(())
     }
+
+    /// Drop the folders of flashes that were cut off by a restart or kill, unless a flash is
+    /// running. They are deleted in the background so large ones do not hold up boot.
+    pub fn clean_leftovers() {
+        let lock = match file_lock::try_lock_exclusive(Path::new(defs::ANYKERNEL3_LOCK_PATH)) {
+            Ok(Some(lock)) => lock,
+            Ok(None) => return,
+            Err(e) => {
+                warn!("Failed to lock {}: {e}", defs::ANYKERNEL3_LOCK_PATH);
+                return;
+            }
+        };
+        let leftovers = match fs::read_dir(defs::WORKING_DIR) {
+            Ok(entries) => entries
+                .flatten()
+                .filter(|entry| {
+                    entry.file_type().is_ok_and(|t| t.is_dir())
+                        && entry
+                            .file_name()
+                            .to_string_lossy()
+                            .starts_with(TEMP_DIR_PREFIX)
+                })
+                .map(|entry| entry.path())
+                .collect::<Vec<_>>(),
+            Err(e) => {
+                warn!("Failed to read {}: {e}", defs::WORKING_DIR);
+                return;
+            }
+        };
+        // A flash that starts now makes a folder of its own
+        drop(lock);
+        if leftovers.is_empty() {
+            return;
+        }
+        if let Err(e) = Command::new(assets::BUSYBOX_PATH)
+            .args(["rm", "-rf"])
+            .args(&leftovers)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            warn!("Failed to spawn removal of AnyKernel3 leftovers: {e}");
+        }
+    }
 }
 
-pub use android::flash;
+pub use android::{clean_leftovers, flash};

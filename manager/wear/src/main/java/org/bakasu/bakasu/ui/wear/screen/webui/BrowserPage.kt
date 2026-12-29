@@ -2,9 +2,11 @@ package org.bakasu.bakasu.ui.wear.screen.webui
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.net.http.SslError
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -157,6 +159,7 @@ private class BrowserSession(private val onOpened: () -> Unit, private val onExt
         private set
 
     private var loadFailed = false
+    private val rejectedCertificates = mutableSetOf<String>()
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         if (request.url.scheme in setOf("http", "https", "about", "data")) return false
@@ -166,6 +169,7 @@ private class BrowserSession(private val onOpened: () -> Unit, private val onExt
 
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         loadFailed = false
+        rejectedCertificates.clear()
     }
 
     override fun onPageCommitVisible(view: WebView, url: String) {
@@ -187,6 +191,16 @@ private class BrowserSession(private val onOpened: () -> Unit, private val onExt
 
     override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
         if (request.isForMainFrame) failLoad()
+    }
+
+    override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+        rejectedCertificates += error.url
+        handler.cancel()
+    }
+
+    // A certificate error does not say whether it is about the page or a part of it. Only for the page does the cancelled load end here.
+    override fun onPageFinished(view: WebView, url: String) {
+        if (url in rejectedCertificates) failLoad()
     }
 
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {

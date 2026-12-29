@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -339,7 +340,7 @@ fun LogOptionsPage(
     onClean: (String) -> Unit,
     loading: SulogLoading = SulogLoading.NONE,
 ) {
-    var pendingPath by remember { mutableStateOf<String?>(null) }
+    var pendingPath by rememberSaveable { mutableStateOf<String?>(null) }
     val listState = rememberTransformingLazyColumnState()
     val deleteLabel = stringResource(R.string.delete)
     val cleanDialog = rememberConfirmDialog(
