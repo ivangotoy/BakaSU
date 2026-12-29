@@ -160,6 +160,12 @@ impl SetAside {
     }
 }
 
+/// Whether the install that sets the module's earlier staging aside in `saved` was killed or still
+/// runs.
+pub fn is_unfinished(saved: &Path) -> bool {
+    trace_path(saved).is_ok_and(|trace| trace.exists())
+}
+
 /// What [`undo_killed_installs`] did for one module id.
 #[derive(Debug)]
 pub enum KilledInstall {
@@ -215,7 +221,9 @@ fn undo_killed_install(update_dir: &Path, saved_dir: &Path, id: &str) -> Option<
 
 #[cfg(test)]
 mod tests {
-    use super::{KilledInstall, SetAside, undo_killed_install, undo_killed_installs};
+    use super::{
+        KilledInstall, SetAside, is_unfinished, undo_killed_install, undo_killed_installs,
+    };
     use std::fs;
 
     #[test]
@@ -405,5 +413,74 @@ mod tests {
             matches!(again.as_slice(), [(id, KilledInstall::Undone(false))] if id == "c"),
             "{again:?}"
         );
+    }
+
+    // a hot install moves its staging live before it ends: killed after that, the older staging
+    // it had set aside is dropped, never brought back over the newer live module
+    #[test]
+    fn install_killed_after_its_staging_went_live_drops_the_older_staging() {
+        let dir = tempfile::tempdir().unwrap();
+        let update = dir.path().join("modules_update");
+        let saved_dir = dir.path().join("ksu/.staged_update");
+        let live = dir.path().join("modules/m");
+        fs::create_dir_all(update.join("m")).unwrap();
+        fs::write(update.join("m/module.prop"), "v2").unwrap();
+        let hot = SetAside::take(&update.join("m"), &saved_dir.join("m")).unwrap();
+        fs::create_dir_all(update.join("m")).unwrap();
+        fs::write(update.join("m/module.prop"), "v3").unwrap();
+        fs::create_dir_all(live.parent().unwrap()).unwrap();
+        fs::rename(update.join("m"), &live).unwrap();
+        drop(hot);
+
+        let undone = undo_killed_installs(&update, &saved_dir);
+
+        assert!(
+            matches!(undone.as_slice(), [(id, KilledInstall::Undone(false))] if id == "m"),
+            "{undone:?}"
+        );
+        assert!(!update.join("m").exists());
+        assert!(!saved_dir.join("m").exists());
+        assert_eq!(fs::read_to_string(live.join("module.prop")).unwrap(), "v3");
+    }
+
+    // module ids may contain dots: a killed install only undoes the staging of its own id
+    #[test]
+    fn killed_install_leaves_modules_with_a_similar_id_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let update = dir.path().join("modules_update");
+        let saved_dir = dir.path().join("ksu/.staged_update");
+        for id in ["m", "m.install.install"] {
+            fs::create_dir_all(update.join(id)).unwrap();
+        }
+        let killed =
+            SetAside::take(&update.join("m.install"), &saved_dir.join("m.install")).unwrap();
+        fs::create_dir_all(update.join("m.install")).unwrap();
+        drop(killed);
+
+        let undone = undo_killed_installs(&update, &saved_dir);
+
+        assert!(
+            matches!(undone.as_slice(), [(id, KilledInstall::Undone(false))] if id == "m.install"),
+            "{undone:?}"
+        );
+        assert!(!update.join("m.install").exists());
+        assert!(update.join("m").is_dir());
+        assert!(update.join("m.install.install").is_dir());
+    }
+
+    #[test]
+    fn install_is_unfinished_while_it_runs_and_after_it_was_killed() {
+        let dir = tempfile::tempdir().unwrap();
+        let staged = dir.path().join("modules_update/m");
+        let saved = dir.path().join("ksu/.staged_update/m");
+        assert!(!is_unfinished(&saved));
+
+        let running = SetAside::take(&staged, &saved).unwrap();
+        assert!(is_unfinished(&saved));
+        drop(running);
+        assert!(is_unfinished(&saved));
+
+        SetAside::take(&staged, &saved).unwrap().discard();
+        assert!(!is_unfinished(&saved));
     }
 }
