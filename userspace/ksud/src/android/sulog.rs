@@ -3,6 +3,7 @@ use std::{
     fs::{self, DirBuilder, File, OpenOptions, Permissions},
     io::{self, ErrorKind, LineWriter, Write},
     mem::size_of,
+    num::IntErrorKind,
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
         unix::{
@@ -279,6 +280,11 @@ fn parse_retention_days(value: &str) -> Result<u64> {
     let days = value
         .trim()
         .parse::<u64>()
+        // More days than fit: keep everything, not the default few
+        .or_else(|err| match err.kind() {
+            IntErrorKind::PosOverflow => Ok(u64::MAX),
+            _ => Err(err),
+        })
         .with_context(|| format!("invalid {SULOG_RETENTION_CONFIG_KEY} value: '{value}'"))?;
     ensure!(
         days > 0,
@@ -342,10 +348,6 @@ fn ensure_sulog_config() -> SulogConfig {
     }
 }
 
-fn parse_log_date_from_path(path: &Path) -> Option<NaiveDate> {
-    parse_log_name(path).map(|(date, _)| date)
-}
-
 fn parse_log_name(path: &Path) -> Option<(NaiveDate, u32)> {
     let file_name = path.file_name()?.to_str()?;
     let name = file_name.strip_prefix("sulog-")?.strip_suffix(".log")?;
@@ -377,17 +379,23 @@ fn cleanup_expired_logs(retention_days: u64) -> Result<()> {
         .unwrap_or(NaiveDate::MIN);
     // Some clocks stand in 1970 until they are set: such a date tells no age once they are right
     let clock_unset = |date: NaiveDate| date.year() < 2020;
+    let mut undated = Vec::new();
 
     for entry in
         fs::read_dir(log_dir).with_context(|| format!("failed to read {}", log_dir.display()))?
     {
         let entry = entry.with_context(|| format!("failed to read {}", log_dir.display()))?;
         let path = entry.path();
-        let Some(log_date) = parse_log_date_from_path(&path) else {
+        let Some((log_date, index)) = parse_log_name(&path) else {
             continue;
         };
 
-        if log_date < cutoff && clock_unset(log_date) == clock_unset(today) {
+        if log_date >= cutoff {
+            continue;
+        }
+        if clock_unset(log_date) && !clock_unset(today) {
+            undated.push((log_date, index, path));
+        } else {
             fs::remove_file(&path)
                 .with_context(|| format!("failed to remove expired sulog {}", path.display()))?;
             log::info!(
@@ -395,6 +403,17 @@ fn cleanup_expired_logs(retention_days: u64) -> Result<()> {
                 path.display()
             );
         }
+    }
+
+    // From now on they age like the logs of today
+    undated.sort();
+    let day = today.format("%Y-%m-%d").to_string();
+    for (_, _, path) in undated {
+        let index = highest_log_index(today)?.map_or(0, |index| index.saturating_add(1));
+        let dated = daily_log_path(&day, index);
+        fs::rename(&path, &dated).with_context(|| {
+            format!("failed to rename {} to {}", path.display(), dated.display())
+        })?;
     }
 
     Ok(())
@@ -429,24 +448,24 @@ fn open_line_writer(path: &Path) -> Result<LineWriter<File>> {
     Ok(LineWriter::new(file))
 }
 
-fn open_log_writer_for_day(day: &str, max_file_size: u64) -> Result<(u32, u64, LineWriter<File>)> {
-    let mut highest_index = 0u32;
-    let mut found = false;
+fn highest_log_index(day: NaiveDate) -> Result<Option<u32>> {
+    let mut highest_index = None;
     for entry in
         fs::read_dir(defs::LOG_DIR).with_context(|| format!("failed to read {}", defs::LOG_DIR))?
     {
         let entry = entry.with_context(|| format!("failed to read {}", defs::LOG_DIR))?;
-        let path = entry.path();
-        let Some((log_date, index)) = parse_log_name(&path) else {
-            continue;
-        };
-        if log_date == NaiveDate::parse_from_str(day, "%Y-%m-%d").context("invalid current day")? {
-            highest_index = highest_index.max(index);
-            found = true;
+        if let Some((log_date, index)) = parse_log_name(&entry.path())
+            && log_date == day
+        {
+            highest_index = highest_index.max(Some(index));
         }
     }
+    Ok(highest_index)
+}
 
-    let mut index = if found { highest_index } else { 0 };
+fn open_log_writer_for_day(day: &str, max_file_size: u64) -> Result<(u32, u64, LineWriter<File>)> {
+    let date = NaiveDate::parse_from_str(day, "%Y-%m-%d").context("invalid current day")?;
+    let mut index = highest_log_index(date)?.unwrap_or(0);
     let mut path = daily_log_path(day, index);
     let mut current_size = fs::metadata(&path).map_or(0, |meta| meta.len());
     if current_size >= max_file_size && current_size > 0 {
