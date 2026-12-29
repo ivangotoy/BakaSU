@@ -93,7 +93,11 @@ fun IntentDispatcher(intentChannel: ReceiveChannel<Intent>) {
             }
 
             is LaunchAction.ExecuteAction -> {
+                // after a restart Recents opens a leftover window with its old intent: nobody asked for a run
+                if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return@CollectIntentChannel
                 navigator.push(Route.ExecuteModuleAction(action.moduleId, fromShortcut = true))
+                // a page that is still there keeps its finished run
+                navigator.sendResult("module_action", action.moduleId)
             }
 
             is LaunchAction.OpenWebUI -> {

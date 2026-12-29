@@ -56,6 +56,7 @@ import org.bakasu.bakasu.ui.component.settings.AppBackButton
 import org.bakasu.bakasu.ui.component.settings.SegmentedColumn
 import org.bakasu.bakasu.ui.component.settings.SettingsTextFieldWidget
 import org.bakasu.bakasu.ui.navigation.LocalNavigator
+import org.bakasu.bakasu.ui.navigation.Route
 import org.bakasu.bakasu.ui.theme.blurEffect
 import org.bakasu.bakasu.ui.theme.blurSource
 import org.bakasu.bakasu.ui.util.adaptiveScaffoldWindowInsets
@@ -99,7 +100,10 @@ fun TemplateEditorScreen(
             when (event) {
                 TemplateEditorUiEvent.Saved,
                 TemplateEditorUiEvent.Deleted,
-                -> navigator.setResult("template_edit", true)
+                -> if (navigator.current() == Route.TemplateEditor(templateId, readOnly, isCreation)) {
+                    // a page left with back meanwhile must not close the one below it
+                    navigator.setResult("template_edit", true)
+                }
 
                 is TemplateEditorUiEvent.Error -> Toast.makeText(
                     context,

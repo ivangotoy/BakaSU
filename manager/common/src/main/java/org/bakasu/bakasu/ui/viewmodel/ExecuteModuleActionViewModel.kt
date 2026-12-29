@@ -23,6 +23,7 @@ data class ExecuteModuleActionUiState(
 )
 
 sealed interface ExecuteModuleActionUiAction {
+    data object Execute : ExecuteModuleActionUiAction
     data object SaveLog : ExecuteModuleActionUiAction
 }
 
@@ -48,20 +49,22 @@ class ExecuteModuleActionViewModel(
     val events: SharedFlow<ExecuteModuleActionUiEvent> = mutableEvents.asSharedFlow()
 
     init {
-        execute()
+        // set on a page that came back after Android ended the app: it must not run the action again
+        execute(restored = savedState[RUNNING])
     }
 
     fun dispatch(action: ExecuteModuleActionUiAction) {
         when (action) {
+            ExecuteModuleActionUiAction.Execute -> execute(restored = null)
             ExecuteModuleActionUiAction.SaveLog -> saveLog()
         }
     }
 
-    private fun execute() {
+    private fun execute(restored: Boolean?) {
         if (actionJob?.isActive == true) return
-        // set on a page that came back after Android ended the app: it must not run the action again
-        val restored: Boolean? = savedState[RUNNING]
         if (restored == null) savedState[RUNNING] = true
+        log.clear()
+        mutableState.value = ExecuteModuleActionUiState()
         actionJob = viewModelScope.launch {
             executeModuleAction(moduleId, reattach = restored != null).collect { update ->
                 when (update) {

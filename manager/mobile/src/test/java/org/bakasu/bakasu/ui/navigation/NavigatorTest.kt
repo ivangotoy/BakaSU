@@ -29,4 +29,26 @@ class NavigatorTest {
 
         assertEquals(listOf(Route.Main), navigator.backStack.toList())
     }
+
+    // back is pressed while the page is about to close by itself: the page below stays open
+    @Test
+    fun twoClosesInTheSameMomentCloseOnePage() {
+        val navigator = Navigator(Route.Main, Route.AppProfileTemplate, editor)
+
+        navigator.pop()
+        navigator.pop()
+
+        assertEquals(listOf(Route.Main, Route.AppProfileTemplate), navigator.backStack.toList())
+    }
+
+    // the display cannot hold two equal pages
+    @Test
+    fun thePageOnTopIsNotOpenedTwice() {
+        val navigator = Navigator(Route.Main)
+
+        navigator.push(Route.AppProfileTemplate)
+        navigator.push(Route.AppProfileTemplate)
+
+        assertEquals(listOf(Route.Main, Route.AppProfileTemplate), navigator.backStack.toList())
+    }
 }

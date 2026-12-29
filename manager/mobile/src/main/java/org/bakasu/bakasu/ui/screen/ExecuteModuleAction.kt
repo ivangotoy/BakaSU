@@ -59,6 +59,15 @@ fun ExecuteModuleActionScreen(moduleId: String, fromShortcut: Boolean) {
         }
     }
 
+    if (fromShortcut) {
+        LaunchedEffect(viewModel) {
+            navigator.observeResult<String>("module_action").collect { id ->
+                navigator.clearResult("module_action")
+                if (id == moduleId) viewModel.dispatch(ExecuteModuleActionUiAction.Execute)
+            }
+        }
+    }
+
     ModuleActionOutput(
         output = moduleActionState.output,
         running = moduleActionState.running,
