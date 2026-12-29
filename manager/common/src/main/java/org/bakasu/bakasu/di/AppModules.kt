@@ -288,7 +288,7 @@ val repositoryModule = module {
     singleOf(::RepositorySourceStore)
     singleOf(::ModuleRepository)
     singleOf(::ModulePreferencesRepository)
-    singleOf(::ModuleActionRepository)
+    single { ModuleActionRepository(get(), get(applicationScopeQualifier)) }
     single { ScriptRepository(androidApplication(), get(), get(applicationScopeQualifier)) }
     singleOf(::WebResourceRepository)
     singleOf(::WebUiRepository)
@@ -470,6 +470,7 @@ val viewModelModule = module {
             moduleId = parameters[0],
             executeModuleAction = get(),
             saveModuleActionLog = get(),
+            savedState = get(),
         )
     }
 }

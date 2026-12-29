@@ -204,14 +204,14 @@ fun ExecuteModulePage(moduleId: String, onBack: () -> Unit, onCompleted: () -> U
                         when (successful) {
                             true -> R.string.module_action_success
                             false -> R.string.operation_failed
-                            null -> AppR.string.wear_running
+                            null -> if (state.running) AppR.string.wear_running else R.string.horizon_unknown_error
                         },
                     ),
                     secondaryLabel = lines.lastOrNull { it.isNotBlank() },
                     icon = when (successful) {
                         true -> Icons.Rounded.CheckCircle
                         false -> Icons.Rounded.Error
-                        null -> Icons.Rounded.PlayArrow
+                        null -> if (state.running) Icons.Rounded.PlayArrow else Icons.Rounded.Error
                     },
                 )
             }
