@@ -460,6 +460,7 @@ val viewModelModule = module {
             getTemplate = get(),
             saveTemplate = get(),
             deleteTemplate = get(),
+            applicationScope = get(applicationScopeQualifier),
         )
     }
     viewModelOf(::SulogViewModel)
