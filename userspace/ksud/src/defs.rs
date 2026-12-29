@@ -35,7 +35,7 @@ mod android {
     pub const METAMODULE_DIR: &str = concatcp!(ADB_DIR, "metamodule/");
     // An install sets the module's earlier staging aside here (staged_update::SetAside)
     pub const STAGED_UPDATE_DIR: &str = concatcp!(WORKING_DIR, ".staged_update/");
-    // Replaced module dirs are parked here until the next boot
+    // Replaced and removed module dirs are parked here, at the latest until the next boot
     pub const HOT_INSTALL_TRASH_DIR: &str = concatcp!(WORKING_DIR, "hot_install_trash/");
 
     // Preferred first: /metadata/vold (root:root 0700) hides best and does not

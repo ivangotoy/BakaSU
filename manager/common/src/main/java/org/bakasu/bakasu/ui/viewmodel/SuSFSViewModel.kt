@@ -31,6 +31,7 @@ data class SuSFSUiState(
     val isRefreshing: Boolean = false,
     val statusInfo: SuSFSStatusInfo? = null,
     val slotInfo: List<SuSFSSlotInfo>? = null,
+    val importLeftOut: List<String> = emptyList(),
 )
 
 enum class SusKstatOperation {
@@ -116,6 +117,7 @@ sealed interface SuSFSUiAction {
 
     data class ExportConfig(val uri: String, val reply: SuSFSCommandReply? = null) : SuSFSUiAction
     data class ImportConfig(val uri: String, val reply: SuSFSCommandReply? = null) : SuSFSUiAction
+    data object DismissImportLeftOut : SuSFSUiAction
 }
 
 sealed interface SuSFSCommandResult {
@@ -308,9 +310,15 @@ class SuSFSViewModel(
             }
 
             is SuSFSUiAction.ImportConfig -> viewModelScope.launch {
-                executeBoolean(action.reply) { configUseCase.importConfig(action.uri) }
-                    .ifSaved { null }
+                executeBoolean(action.reply) {
+                    val leftOut = configUseCase.importConfig(action.uri)
+                    mutableState.value = mutableState.value.copy(importLeftOut = leftOut.orEmpty())
+                    leftOut != null
+                }.ifSaved { null }
             }
+
+            SuSFSUiAction.DismissImportLeftOut ->
+                mutableState.value = mutableState.value.copy(importLeftOut = emptyList())
         }
     }
 

@@ -499,6 +499,7 @@
     <string name="susfs_backup_import_success">Конфігурацію успішно імпортовано</string>
     <string name="susfs_backup_export_failed">Не вдалося імпортувати конфігурацію</string>
     <string name="susfs_backup_import_failed">Не вдалося імпортувати конфігурацію</string>
+    <string name="susfs_backup_import_left_out">Ці значення не імпортовано, бо їх неможливо застосувати</string>
     <string name="susfs_backup_import_confirm_title">Підтвердити імпорт</string>
     <string name="susfs_backup_import_confirm_message">Це перезапише поточну конфігурацію SuSFS. Продовжити?</string>
     <string name="susfs_backup_import_label">Імпорт</string>

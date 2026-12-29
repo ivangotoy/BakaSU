@@ -363,6 +363,24 @@ mod android {
         PathBuf::from(format!("/dev/block/by-name/{name}{slot_suffix}"))
     }
 
+    fn is_patched(image: &PathBuf) -> Result<bool> {
+        let data = super::map_file(image)?;
+        let boot_image = super::parse_boot_image(&data)?;
+        let ramdisk = boot_image.get_blocks().get_ramdisk();
+        let (cpio, _) = super::extract_ramdisk(ramdisk.context("no ramdisk")?)?;
+        Ok(cpio.exists("kernelsu.ko"))
+    }
+
+    /// The patched partition of the running slot: the default one, else another one that
+    /// boot-patch offers (--partition).
+    pub fn patched_boot_partition() -> Option<PathBuf> {
+        let kmi = get_current_kmi().unwrap_or_default();
+        std::iter::once(None)
+            .chain(list_available_partitions().into_iter().map(Some))
+            .map(|partition| auto_boot_partition_path(&kmi, false, false, &partition))
+            .find(|path| is_patched(path).unwrap_or(false))
+    }
+
     #[cfg(target_os = "android")]
     pub(super) fn post_ota() -> Result<()> {
         use crate::{assets::BOOTCTL_PATH, defs::ADB_DIR};
@@ -1089,8 +1107,9 @@ pub fn patch(args: BootPatchArgs) -> Result<()> {
         {
             let modules = block_modules_entry(
                 block_modules,
+                // an empty file (block nothing) has no data
                 cpio.entry_by_name(KSU_BLOCK_MODULES_CONFIG)
-                    .and_then(CpioEntry::data),
+                    .map(|entry| entry.data().unwrap_or_default()),
             );
             if !modules.is_empty() {
                 println!("- Blocking modules: {modules}");
@@ -1232,7 +1251,8 @@ pub fn restore(args: BootRestoreArgs) -> Result<()> {
     } else {
         #[cfg(target_os = "android")]
         {
-            auto_boot_partition_path(&kmi, false, false, &None)
+            patched_boot_partition()
+                .unwrap_or_else(|| auto_boot_partition_path(&kmi, false, false, &None))
         }
         #[cfg(not(target_os = "android"))]
         {
@@ -2015,6 +2035,65 @@ mod tests {
         line.extend(["--out-name".into(), "out.img".into()]);
         super::patch(PatchCommand::try_parse_from(line)?.args)?;
         Ok(std::fs::read(path("out.img"))?)
+    }
+
+    /// The block list ksuinit finds in the ramdisk; None without the file (ksuinit then takes its
+    /// default), empty when nothing is to be blocked.
+    fn block_list(image: &[u8]) -> Option<String> {
+        let boot = parse_boot_image(image).unwrap();
+        let ramdisk = boot.get_blocks().get_ramdisk().unwrap();
+        let (cpio, _) = super::extract_ramdisk(ramdisk).unwrap();
+        let entry = cpio.entry_by_name(KSU_BLOCK_MODULES_CONFIG)?;
+        Some(String::from_utf8(entry.data().unwrap_or_default().to_vec()).unwrap())
+    }
+
+    /// Patches a stock image with `--block-modules=<list>`, then the result without the option,
+    /// once with the module and once with --no-install; the lists of the three images.
+    fn block_lists_of_repatches(list: &str) -> [Option<String>; 3] {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, data: &[u8]| std::fs::write(dir.path().join(name), data).unwrap();
+        write("boot.img", &unsigned_v4_image(1));
+        write("module.ko", b"module");
+        write("ksuinit", b"Hello, KernelSU!");
+        let install = ["-b", "boot.img", "-m", "module.ko", "-i", "ksuinit"];
+        let option = format!("--block-modules={list}");
+        let first = boot_patch(dir.path(), &[&install[..], &[&option]].concat()).unwrap();
+        write("boot.img", &first);
+        let second = boot_patch(dir.path(), &install).unwrap();
+        let config_only = boot_patch(dir.path(), &["--no-install", "-b", "boot.img"]).unwrap();
+        [first, second, config_only].map(|image| block_list(&image))
+    }
+
+    #[test]
+    fn empty_block_list_is_kept_by_a_repatch() {
+        let empty = || Some(String::new());
+        assert_eq!(block_lists_of_repatches(""), [empty(), empty(), empty()]);
+    }
+
+    #[test]
+    fn own_block_list_is_kept_by_a_repatch() {
+        let longest = "a".repeat(255);
+        for list in ["a", "vr,vklp", "my_module,other", longest.as_str()] {
+            let own = || Some(list.to_owned());
+            assert_eq!(block_lists_of_repatches(list), [own(), own(), own()]);
+        }
+    }
+
+    #[test]
+    fn restore_forgets_the_block_list() {
+        let default = Some(DEFAULT_BLOCK_MODULES.to_owned());
+        let patched = run_on_file("boot-patch", &unsigned_v4_image(1)).unwrap();
+        assert_eq!(block_list(&patched), default);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("boot.img"), &patched).unwrap();
+        let options = ["--no-install", "-b", "boot.img", "--block-modules="];
+        let unblocked = boot_patch(dir.path(), &options).unwrap();
+        assert_eq!(block_list(&unblocked), Some(String::new()));
+
+        let restored = run_on_file("boot-restore", &unblocked).unwrap();
+        assert_eq!(block_list(&restored), None);
+        let patched = run_on_file("boot-patch", &restored).unwrap();
+        assert_eq!(block_list(&patched), default);
     }
 
     const GZIP: &[u8] = b"\x1f\x8b";
