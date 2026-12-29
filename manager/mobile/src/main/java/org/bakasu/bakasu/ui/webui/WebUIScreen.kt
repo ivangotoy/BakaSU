@@ -156,6 +156,17 @@ private fun HandleWebUIEvent(webUIState: WebUIState) {
         webUIState.onFileChooserResult(uris)
     }
 
+    val fileChooserIntent = webUIState.fileChooserIntent
+    if (fileChooserIntent != null && webUIState.uiEvent !is WebUIEvent.Close && webUIState.uiEvent !is WebUIEvent.Error) {
+        LaunchedEffect(fileChooserIntent) {
+            try {
+                fileLauncher.launch(fileChooserIntent)
+            } catch (_: Exception) {
+                webUIState.onFileChooserResult(null)
+            }
+        }
+    }
+
     when (val event = webUIState.uiEvent) {
         is WebUIEvent.ShowAlert -> {
             var showDialog by remember(event) { mutableStateOf(true) }
@@ -263,16 +274,6 @@ private fun HandleWebUIEvent(webUIState: WebUIState) {
                         }
                     },
                 )
-            }
-        }
-
-        is WebUIEvent.ShowFileChooser -> {
-            LaunchedEffect(event) {
-                try {
-                    fileLauncher.launch(event.intent)
-                } catch (_: Exception) {
-                    webUIState.onFileChooserResult(null)
-                }
             }
         }
 

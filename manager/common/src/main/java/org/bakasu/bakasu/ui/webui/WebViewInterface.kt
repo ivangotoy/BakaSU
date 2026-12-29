@@ -30,6 +30,13 @@ open class WebViewInterface(
         mainHandler.post { state.webView?.let(action) }
     }
 
+    // a javascript: URL is percent-decoded and dropped above 2 MB, so it does not carry the script. It still goes first:
+    // it counts as a user action, without which the page's callback could not open the file picker.
+    private fun runInPage(script: String) = postToWebView {
+        it.loadUrl("javascript:void(0)")
+        it.evaluateJavascript(script, null)
+    }
+
     @JavascriptInterface
     fun isRunningInWearOS(): Boolean = state.isWearWebView && backend is LocalWebUiBackend
 
@@ -75,12 +82,12 @@ open class WebViewInterface(
         val stderr = result.stderr
 
         val jsCode =
-            "javascript: (function() { try { $callbackFunc(${result.code}, ${
+            "(function() { try { $callbackFunc(${result.code}, ${
                 JSONObject.quote(
                     stdout,
                 )
             }, ${JSONObject.quote(stderr)}); } catch(e) { console.error(e); } })();"
-        postToWebView { it.loadUrl(jsCode) }
+        runInPage(jsCode)
     }
 
     @JavascriptInterface
@@ -103,12 +110,12 @@ open class WebViewInterface(
 
         val emitData = fun(name: String, data: String) {
             val jsCode =
-                "javascript: (function() { try { $callbackFunc.$name.emit('data', ${
+                "(function() { try { $callbackFunc.$name.emit('data', ${
                     JSONObject.quote(
                         data,
                     )
                 }); } catch(e) { console.error('emitData', e); } })();"
-            postToWebView { it.loadUrl(jsCode) }
+            runInPage(jsCode)
         }
 
         val process = backend.spawn(finalCommand.toString())
@@ -117,17 +124,17 @@ open class WebViewInterface(
             onStderr = { emitData("stderr", it) },
             onComplete = { result ->
                 val emitExitCode =
-                    "javascript: (function() { try { $callbackFunc.emit('exit', ${result.code}); } catch(e) { console.error(`emitExit error: \${e}`); } })();"
-                postToWebView { it.loadUrl(emitExitCode) }
+                    "(function() { try { $callbackFunc.emit('exit', ${result.code}); } catch(e) { console.error(`emitExit error: \${e}`); } })();"
+                runInPage(emitExitCode)
 
                 if (result.code != 0) {
                     val emitErrCode =
-                        "javascript: (function() { try { var err = new Error(); err.exitCode = ${result.code}; err.message = ${
+                        "(function() { try { var err = new Error(); err.exitCode = ${result.code}; err.message = ${
                             JSONObject.quote(
                                 result.stderr,
                             )
                         };$callbackFunc.emit('error', err); } catch(e) { console.error('emitErr', e); } })();"
-                    postToWebView { it.loadUrl(emitErrCode) }
+                    runInPage(emitErrCode)
                 }
             },
         )

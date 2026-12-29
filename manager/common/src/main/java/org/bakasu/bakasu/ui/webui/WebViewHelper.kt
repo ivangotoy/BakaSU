@@ -319,7 +319,7 @@ fun createWebView(
             if (fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
                 intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             }
-            webUIState.uiEvent = WebUIEvent.ShowFileChooser(intent)
+            webUIState.fileChooserIntent = intent
             return true
         }
     }
