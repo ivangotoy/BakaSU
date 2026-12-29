@@ -1,6 +1,6 @@
 // TODO: Add get_x commands
 
-use std::{fmt::Display, str::FromStr};
+use std::{ffi::OsString, fmt::Display, str::FromStr};
 
 use anyhow::Result;
 use clap::{ArgAction, Args, Parser, Subcommand, error::ErrorKind};
@@ -267,7 +267,7 @@ fn treat_int_as_boolean(s: &str) -> Result<bool, String> {
     }
 }
 
-pub fn run_from_args(args: &[String]) -> Result<()> {
+pub fn run_from_args(args: &[OsString]) -> Result<()> {
     let parser = match SusfsParser::try_parse_from(args) {
         Ok(cli) => cli,
         Err(e) => {
