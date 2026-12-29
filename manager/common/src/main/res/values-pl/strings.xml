@@ -250,6 +250,7 @@
     <string name="slot_b">Slot B</string>
     <string name="horizon_copy_failed">Kopiowanie nie powiodło się</string>
     <string name="horizon_unknown_error">Nieznany błąd</string>
+    <string name="kernel_flash_running">Trwa już wgrywanie jądra. Poczekaj na zakończenie.</string>
     <string name="flash_failed_message">Wgrywanie nie powiodło się</string>
     <string name="Lkm_install_methods">Naprawa/instalacja LKM</string>
     <string name="GKI_install_methods">Wgrywanie AnyKernel3</string>

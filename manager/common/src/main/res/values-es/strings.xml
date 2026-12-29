@@ -150,6 +150,7 @@
     <string name="select_slot_title">Seleccionar Ranura Flash</string>
     <string name="horizon_copy_failed">Hubo un fallo al copiar</string>
     <string name="horizon_unknown_error">Error desconocido</string>
+    <string name="kernel_flash_running">Ya se está flasheando un kernel. Espera a que termine.</string>
     <string name="flash_failed_message">Flash falló</string>
     <string name="Lkm_install_methods">Reparación/instalación de LKM</string>
     <string name="GKI_install_methods">Flashear kernel</string>

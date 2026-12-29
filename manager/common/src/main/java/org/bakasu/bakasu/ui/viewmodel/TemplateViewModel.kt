@@ -44,7 +44,8 @@ sealed interface TemplateUiAction {
 }
 
 sealed interface TemplateUiEvent {
-    data object ImportCompleted : TemplateUiEvent
+    data class ImportCompleted(val saved: Int, val failed: Int) : TemplateUiEvent
+    data object SyncIncomplete : TemplateUiEvent
     data class Exported(val json: String) : TemplateUiEvent
     data object ExportEmpty : TemplateUiEvent
     data class Error(val message: String) : TemplateUiEvent
@@ -53,7 +54,7 @@ sealed interface TemplateUiEvent {
 class TemplateViewModel(
     observeTemplates: ObserveProfileTemplatesUseCase,
     observeRefreshing: ObserveProfileTemplateRefreshingUseCase,
-    observeOffline: ObserveProfileTemplateOfflineUseCase,
+    private val observeOffline: ObserveProfileTemplateOfflineUseCase,
     private val refreshTemplates: RefreshProfileTemplatesUseCase,
     private val importTemplatesUseCase: ImportProfileTemplatesUseCase,
     private val exportTemplatesUseCase: ExportProfileTemplatesUseCase,
@@ -98,12 +99,15 @@ class TemplateViewModel(
 
     suspend fun fetchTemplates(sync: Boolean = false) {
         val result = refreshTemplates(sync)
+        // An empty list shows the offline mark itself.
+        val incomplete = result.isSuccess && observeOffline().value && templatesSource.value.isNotEmpty()
         lastLoad.value = result
         // Entry loading ends only once the same data and result are available to the UI collector.
         state.first { !it.isLoading && !it.isRefreshing && it.templateList == templatesSource.value && it.loadFailed == result.isFailure }
         result.exceptionOrNull()?.let {
             mutableEvents.emit(TemplateUiEvent.Error(it.message.orEmpty()))
         }
+        if (incomplete) mutableEvents.emit(TemplateUiEvent.SyncIncomplete)
     }
     fun dispatch(action: TemplateUiAction) {
         when (action) {
@@ -114,7 +118,7 @@ class TemplateViewModel(
             is TemplateUiAction.Import -> viewModelScope.launch {
                 val result = importTemplatesUseCase(action.json)
                 result.fold(
-                    onSuccess = { mutableEvents.emit(TemplateUiEvent.ImportCompleted) },
+                    onSuccess = { mutableEvents.emit(TemplateUiEvent.ImportCompleted(it.saved, it.failed)) },
                     onFailure = { mutableEvents.emit(TemplateUiEvent.Error(it.message.orEmpty())) },
                 )
             }
