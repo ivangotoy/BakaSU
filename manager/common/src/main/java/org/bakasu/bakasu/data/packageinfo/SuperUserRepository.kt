@@ -140,7 +140,8 @@ class SuperUserRepository(
     suspend fun backupAllowlist(uri: String): AllowlistOperationResult = withContext(Dispatchers.IO) {
         try {
             SuFileInputStream.open(SuFile("/data/adb/ksu/.allowlist")).use { input ->
-                val output = application.contentResolver.openOutputStream(uri.toUri())
+                // "w" alone keeps the end of a longer old file since Android 10
+                val output = application.contentResolver.openOutputStream(uri.toUri(), "wt")
                     ?: return@withContext AllowlistOperationResult.Failed()
                 output.use(input::copyTo)
             }

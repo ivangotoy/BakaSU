@@ -512,7 +512,10 @@ enum Feature {
     Load,
 
     /// Save current kernel feature states to file
-    Save,
+    Save {
+        /// Feature ID or name, all features if not given
+        id: Option<String>,
+    },
 }
 
 #[derive(clap::Subcommand, Debug)]
@@ -854,7 +857,7 @@ pub fn run() -> Result<()> {
             }
             Feature::Check { id } => feature::check_feature(&id),
             Feature::Load => feature::load_config_and_apply(),
-            Feature::Save => feature::save_config(),
+            Feature::Save { id } => feature::save_config(id.as_deref()),
         },
 
         Commands::Debug { command } => match command {
