@@ -1,4 +1,8 @@
-use std::{ffi::OsString, path::PathBuf};
+use std::{
+    ffi::OsString,
+    os::{fd::AsFd, unix::fs::FileTypeExt},
+    path::PathBuf,
+};
 
 use android_logger::Config;
 use anyhow::{Context, Ok, Result};
@@ -608,6 +612,12 @@ fn move_dash_value(mut args: Vec<OsString>) -> Vec<OsString> {
     args
 }
 
+/// `/dev/null` or a terminal: nobody gave this command an input.
+fn stdin_is_device() -> Result<bool> {
+    let stdin = std::fs::File::from(std::io::stdin().as_fd().try_clone_to_owned()?);
+    Ok(stdin.metadata()?.file_type().is_char_device())
+}
+
 #[allow(clippy::similar_names)]
 pub fn run() -> Result<()> {
     android_logger::init_once(
@@ -713,9 +723,11 @@ pub fn run() -> Result<()> {
                                     std::io::stdin()
                                         .read_to_string(&mut buffer)
                                         .context("Failed to read from stdin")?;
-                                    // `set <key> -t` without input: "-t" was meant as the value
+                                    // `set <key> -t` without input: "-t" was meant as the value.
+                                    // An empty pipe or file is input: an empty value
                                     if buffer.is_empty()
                                         && !stdin
+                                        && stdin_is_device()?
                                         && std::env::args_os()
                                             .next_back()
                                             .is_some_and(|a| a == "-t")
