@@ -71,6 +71,7 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -171,12 +172,16 @@ fun NavContainer(
     val backStack = rememberNavBackStack<Route>(Route.Main)
     val navigator = remember(backStack) { Navigator(backStack) }
     // a download that completes after an activity recreation still starts its install: its callback
-    // posts the route here (app scope) and the container of a visible window pushes it
+    // posts the route here (app scope) and the container of the window in use pushes it, or a visible
+    // one while none is in use (split screen on Android 8 and 9)
     val pendingNavigation = koinInject<PendingNavigation>()
     val applicationScope = koinInject<CoroutineScope>(applicationScopeQualifier)
     LaunchedEffect(navigator) {
+        launch { activity.repeatOnLifecycle(Lifecycle.State.RESUMED) { pendingNavigation.countWindowInUse() } }
         activity.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            pendingNavigation.pending.collect { if (it.isNotEmpty()) pendingNavigation.drain(navigator.backStack).forEach(navigator::push) }
+            combine(pendingNavigation.pending, pendingNavigation.windowsInUse, activity.lifecycle.currentStateFlow) { routes, inUse, state ->
+                routes.isNotEmpty() && (inUse == 0 || state.isAtLeast(Lifecycle.State.RESUMED))
+            }.collect { if (it) pendingNavigation.drain(navigator.backStack).forEach(navigator::push) }
         }
     }
     val installRepositoryModule: (Uri, CatalogModule, ModuleReleaseAsset, () -> Boolean) -> Unit = { uri, module, asset, canInstall ->

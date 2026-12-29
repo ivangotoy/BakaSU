@@ -1,5 +1,6 @@
 package org.bakasu.bakasu.ui.navigation
 
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,6 +15,19 @@ import top.yukonga.miuix.kmp.nav.core.NavKey
 class PendingNavigation {
     private val routes = MutableStateFlow<List<Route>>(emptyList())
     val pending: StateFlow<List<Route>> = routes.asStateFlow()
+
+    private val inUse = MutableStateFlow(0)
+    val windowsInUse: StateFlow<Int> = inUse.asStateFlow()
+
+    /** Counts the caller's window as in use until it is cancelled. */
+    suspend fun countWindowInUse() {
+        inUse.update { it + 1 }
+        try {
+            awaitCancellation()
+        } finally {
+            inUse.update { it - 1 }
+        }
+    }
 
     fun post(route: Route) = routes.update { (it - route + route).takeLast(MAX_PENDING) }
 
