@@ -332,8 +332,9 @@ fn ensure_sulog_config() -> SulogConfig {
         ensure_config_value(SULOG_RETENTION_CONFIG_KEY, DEFAULT_SULOG_RETENTION_DAYS)
             .and_then(|value| parse_retention_days(&value))
             .unwrap_or_else(|err| {
-                log::warn!("{err:#}, using {DEFAULT_SULOG_RETENTION_DAYS}");
-                DEFAULT_SULOG_RETENTION_DAYS
+                // Nobody knows how long the logs are wanted: keep them
+                log::warn!("{err:#}, no log is removed");
+                u64::MAX
             });
     let max_file_size =
         ensure_config_value(SULOG_MAX_FILE_SIZE_CONFIG_KEY, DEFAULT_SULOG_MAX_FILE_SIZE)

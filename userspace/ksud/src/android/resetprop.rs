@@ -200,19 +200,19 @@ fn execute(cli: &Args) -> Result<()> {
     // -d: delete
     if cli.delete {
         let name = cli.name().context("--delete requires a property name")?;
-        let mut deleted = rp.delete(name).context("delete failed")?;
         // rp.delete() leaves the saved copy of a property that is not in memory
-        if !deleted
-            && cli.persistent
+        let only_saved = cli.persistent
             && name.starts_with("persist.")
+            && sys_prop::get(name).is_none()
             && persist::persist_get_prop(name)
                 .context("delete failed")?
-                .is_some()
-        {
+                .is_some();
+        if only_saved {
             persist::persist_delete_prop(name).context("delete failed")?;
-            deleted = true;
-        }
-        if !deleted {
+            if cli.verbose {
+                eprintln!("resetprop: deleted {name}");
+            }
+        } else if !rp.delete(name).context("delete failed")? {
             bail!("{name} not found");
         }
         if !cli.rebuild {
