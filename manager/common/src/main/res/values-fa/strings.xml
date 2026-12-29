@@ -215,6 +215,7 @@
     <string name="slot_b">اسلات B</string>
     <string name="horizon_copy_failed">رونوشت شکست خورد</string>
     <string name="horizon_unknown_error">خطای نامعلوم</string>
+    <string name="kernel_flash_running">یک کرنل هم‌اکنون در حال فلش شدن است. تا پایان آن صبر کنید.</string>
     <string name="flash_failed_message">فلش شکست خورد</string>
     <string name="Lkm_install_methods">تعمیر/نصب LKM</string>
     <string name="GKI_install_methods">فلش AnyKernel3</string>

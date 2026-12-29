@@ -56,11 +56,15 @@ class FlashRepository(
      * it again. [reattach] is set by a screen that already started this flash before a recreation: it
      * shows that run, running or finished, and never flashes again; when that run is not known any
      * more (process death) it gets an error instead of a new flash.
+     *
+     * Only one flash runs at a time: while another zip or slot is flashed, the request is refused, the
+     * running flash keeps the session and the text for the user is returned. Otherwise returns null.
      */
-    fun startKernelFlash(uri: String, selectedSlot: String?, skipKsud: Boolean = false, reattach: Boolean = false) {
+    fun startKernelFlash(uri: String, selectedSlot: String?, skipKsud: Boolean = false, reattach: Boolean = false): String? {
         val current = mutableSession.value
         val sameRequest = current.requestUri == uri && current.selectedSlot == selectedSlot && worker != null
-        if (sameRequest && (reattach || worker?.isAlive == true)) return
+        if (sameRequest && (reattach || worker?.isAlive == true)) return null
+        if (worker?.isAlive == true) return application.resources.getString(R.string.kernel_flash_running)
         if (reattach) {
             observationJob?.cancel()
             mutableSession.value = KernelFlashSession(
@@ -68,7 +72,7 @@ class FlashRepository(
                 selectedSlot = selectedSlot,
                 progress = FlashProgress(error = application.resources.getString(R.string.horizon_unknown_error)),
             )
-            return
+            return null
         }
         workerState.reset()
         mutableSession.value = KernelFlashSession(
@@ -94,6 +98,7 @@ class FlashRepository(
             it.uri = uri.toUri()
             it.start()
         }
+        return null
     }
 
     suspend fun getInstallEnvironment(forceRefresh: Boolean = false): InstallEnvironment {

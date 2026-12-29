@@ -256,6 +256,7 @@
     <string name="slot_b">Slot B</string>
     <string name="horizon_copy_failed">Falha na cópia</string>
     <string name="horizon_unknown_error">Erro desconhecido</string>
+    <string name="kernel_flash_running">Já há um kernel sendo instalado. Aguarde a conclusão.</string>
     <string name="flash_failed_message">Falha no flash</string>
     <string name="Lkm_install_methods">Reparo/instalação LKM</string>
     <string name="GKI_install_methods">Flashando kernel</string>

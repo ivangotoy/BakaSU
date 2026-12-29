@@ -283,6 +283,7 @@
     <string name="slot_b">স্লট B</string>
     <string name="horizon_copy_failed">কপি ব্যর্থ</string>
     <string name="horizon_unknown_error">অজানা ত্রুটি</string>
+    <string name="kernel_flash_running">একটি কার্নেল ইতিমধ্যেই ফ্ল্যাশ করা হচ্ছে। এটি শেষ হওয়া পর্যন্ত অপেক্ষা করুন।</string>
     <string name="flash_failed_message">ফ্ল্যাশ ব্যর্থ</string>
     <string name="Lkm_install_methods">LKM মেরামত/ইনস্টলেশন</string>
     <string name="GKI_install_methods">AnyKernel3 ফ্ল্যাশ করুন</string>

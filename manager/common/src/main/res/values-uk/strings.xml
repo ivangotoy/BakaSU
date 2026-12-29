@@ -250,6 +250,7 @@
     <string name="slot_b">Слот B</string>
     <string name="horizon_copy_failed">Не вдалося скопіювати</string>
     <string name="horizon_unknown_error">Невідома помилка</string>
+    <string name="kernel_flash_running">Прошивка ядра вже виконується. Дочекайтеся її завершення.</string>
     <string name="flash_failed_message">Прошивка не вдалася</string>
     <string name="Lkm_install_methods">Відновлення/встановлення LKM</string>
     <string name="GKI_install_methods">Прошивка AnyKernel3</string>
