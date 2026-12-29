@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import org.bakasu.bakasu.data.module.registry.RegistryUrls
 import org.bakasu.bakasu.data.module.registry.canShareDownload
@@ -128,6 +129,8 @@ class DownloadRepository(
     fun updateProgress(id: Int, progress: Int, downloadedBytes: Long = 0L, totalBytes: Long = -1L) {
         _downloads.update { map ->
             val state = map[id] ?: return@update map
+            // the writing thread may still report after Cancel
+            if (state.status != DownloadStatus.PENDING && state.status != DownloadStatus.DOWNLOADING) return@update map
             map + (
                 id to state.copy(
                     progress = progress,
@@ -157,5 +160,14 @@ class DownloadRepository(
             val state = map[id] ?: return@update map
             map + (id to state.copy(status = DownloadStatus.FAILED, error = error, verificationFailure = verificationFailure))
         }
+    }
+
+    /** False when the download is complete already: its entry and its file stay. */
+    fun markCancelled(id: Int): Boolean {
+        val before = _downloads.getAndUpdate { map ->
+            val state = map[id]?.takeIf { it.status != DownloadStatus.COMPLETED } ?: return@getAndUpdate map
+            map + (id to state.copy(status = DownloadStatus.FAILED, error = "Cancelled", verificationFailure = null))
+        }
+        return before[id]?.status != DownloadStatus.COMPLETED
     }
 }
