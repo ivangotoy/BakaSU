@@ -291,19 +291,22 @@ check_managed_features() {
   done
 }
 
+# In the next two an empty IFS keeps names with blanks whole, a wildcard in $1 still works
 set_perm() {
-  chown $2:$3 "$1" || return 1
-  chmod $4 "$1" || return 1
+  local IFS=
+  chown $2:$3 $1 || return 1
+  chmod $4 $1 || return 1
   local CON=$5
   [ -z $CON ] && CON=u:object_r:system_file:s0
-  chcon $CON "$1" || return 1
+  chcon $CON $1 || return 1
 }
 
 set_perm_recursive() {
-  find "$1" -type d 2>/dev/null | while IFS= read -r dir; do
+  local IFS=
+  find $1 -type d 2>/dev/null | while read -r dir; do
     set_perm "$dir" $2 $3 $4 $6
   done
-  find "$1" -type f -o -type l 2>/dev/null | while IFS= read -r file; do
+  find $1 -type f -o -type l 2>/dev/null | while read -r file; do
     # follow a link only to a file of the module itself, never out of the module
     if [ -L "$file" ]; then
       case "$(readlink -f "$file")" in
