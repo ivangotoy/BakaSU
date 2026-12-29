@@ -23,6 +23,7 @@ class PendingNavigation {
     }
 
     private companion object {
-        const val MAX_PENDING = 4
+        // routes also wait while the app is hidden: more than the downloads one starts, only a bound
+        const val MAX_PENDING = 64
     }
 }

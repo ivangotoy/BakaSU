@@ -171,11 +171,11 @@ fun NavContainer(
     val backStack = rememberNavBackStack<Route>(Route.Main)
     val navigator = remember(backStack) { Navigator(backStack) }
     // a download that completes after an activity recreation still starts its install: its callback
-    // posts the route here (app scope) and the container of the window in use pushes it
+    // posts the route here (app scope) and the container of a visible window pushes it
     val pendingNavigation = koinInject<PendingNavigation>()
     val applicationScope = koinInject<CoroutineScope>(applicationScopeQualifier)
     LaunchedEffect(navigator) {
-        activity.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        activity.repeatOnLifecycle(Lifecycle.State.STARTED) {
             pendingNavigation.pending.collect { if (it.isNotEmpty()) pendingNavigation.drain(navigator.backStack).forEach(navigator::push) }
         }
     }
