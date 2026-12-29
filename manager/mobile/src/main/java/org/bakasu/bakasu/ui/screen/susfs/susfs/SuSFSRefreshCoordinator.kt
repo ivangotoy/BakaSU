@@ -14,7 +14,8 @@ import org.bakasu.bakasu.ui.viewmodel.SuSFSUiAction
 import org.bakasu.bakasu.ui.viewmodel.SuSFSViewModel
 import org.bakasu.bakasu.ui.viewmodel.awaitSuSFSConfig
 
-internal typealias SuSFSRefreshCallback = suspend (SuSFSConfig, Boolean) -> Unit
+// the config is null when it could not be read
+internal typealias SuSFSRefreshCallback = suspend (SuSFSConfig?, Boolean) -> Unit
 internal typealias SuSFSRefreshRegistrar = (SuSFSRefreshCallback) -> (() -> Unit)
 
 internal class SuSFSRefreshCoordinator(
@@ -32,9 +33,10 @@ internal class SuSFSRefreshCoordinator(
             coroutineScope.launch {
                 refreshMutex.withLock {
                     if (callback in callbacks) {
-                        awaitSuSFSConfig(configHelper) { reply ->
+                        val config = awaitSuSFSConfig(configHelper) { reply ->
                             SuSFSUiAction.Load(reply)
-                        }?.let { callback(it, false) }
+                        }
+                        callback(config, false)
                     }
                 }
             }
@@ -55,8 +57,8 @@ internal class SuSFSRefreshCoordinator(
         refreshMutex.withLock {
             val config = awaitSuSFSConfig(configHelper) { reply ->
                 if (forceRefresh) SuSFSUiAction.Refresh(reply) else SuSFSUiAction.Load(reply)
-            } ?: return
-            onConfigLoaded(config)
+            }
+            config?.let(onConfigLoaded)
 
             val callbacksToRefresh = callbacks.toList()
             initialized = true

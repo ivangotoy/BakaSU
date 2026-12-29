@@ -16,6 +16,7 @@ import org.bakasu.bakasu.domain.model.SuSFSStatusInfo
 import org.bakasu.bakasu.domain.model.SuSFSUidFilterApp
 import org.bakasu.bakasu.domain.model.SusKstatStatically
 import org.bakasu.bakasu.domain.model.UidScheme
+import org.bakasu.bakasu.domain.model.UnameConfig
 import org.bakasu.bakasu.domain.usecase.SuSFSConfigUseCase
 
 data class SuSFSUiState(
@@ -158,6 +159,7 @@ class SuSFSViewModel(
 
             is SuSFSUiAction.RestoreDefault -> viewModelScope.launch {
                 executeBoolean(action.reply) { configUseCase.restoreDefaultConfig() }
+                    .ifSaved { null }
             }
 
             is SuSFSUiAction.LoadStatusInfo -> viewModelScope.launch {
@@ -206,7 +208,7 @@ class SuSFSViewModel(
                         action.release,
                         action.version,
                     )
-                }
+                }.ifSaved { it.copy(uname = UnameConfig(action.version, action.release)) }
             }
 
             is SuSFSUiAction.LoadSlotInfo -> viewModelScope.launch {
@@ -263,10 +265,12 @@ class SuSFSViewModel(
 
             is SuSFSUiAction.SetPriorityUidFilter -> viewModelScope.launch {
                 executeBoolean(action.reply) { configUseCase.setPriorityUidFilter(action.packages) }
+                    .ifSaved { it.copy(priority_uid_filter = action.packages) }
             }
 
             is SuSFSUiAction.SetSusPathUidFilter -> viewModelScope.launch {
                 executeBoolean(action.reply) { configUseCase.setSusPathUidFilter(action.packages) }
+                    .ifSaved { it.copy(sus_path_uid_filter = action.packages) }
             }
 
             is SuSFSUiAction.ExportConfig -> viewModelScope.launch {
@@ -275,6 +279,7 @@ class SuSFSViewModel(
 
             is SuSFSUiAction.ImportConfig -> viewModelScope.launch {
                 executeBoolean(action.reply) { configUseCase.importConfig(action.uri) }
+                    .ifSaved { null }
             }
         }
     }
@@ -313,6 +318,13 @@ class SuSFSViewModel(
             mutableEvents.tryEmit(SuSFSUiEvent.Error(error.message.orEmpty()))
         }
         .getOrNull()
+
+    // the read after a change can fail: the replaced values must not stay in the state, the next change would save them again
+    private fun Boolean?.ifSaved(change: (SuSFSConfig) -> SuSFSConfig?) {
+        if (this == true) {
+            mutableState.value = mutableState.value.copy(config = mutableState.value.config?.let(change))
+        }
+    }
 
     private suspend fun executeStatusInfo(reply: SuSFSCommandReply?, forceRefresh: Boolean) {
         runCatching { configUseCase.loadStatusInfo(forceRefresh) }

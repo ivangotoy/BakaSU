@@ -135,6 +135,7 @@ fun StandardFeaturesTab(
     }
 
     RegisterSuSFSRefresh(onRegisterRefresh) { config, _ ->
+        if (config == null) return@RegisterSuSFSRefresh
         isLoading = true
         try {
             loggingEnabled = config.logging

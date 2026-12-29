@@ -99,9 +99,8 @@ fun SuSFSConfigScreen() {
     LaunchedEffect(configHelper) {
         configHelper.events.collectLatest { event ->
             when (event) {
-                is SuSFSUiEvent.Error -> if (event.message.isNotBlank()) {
-                    snackBarHost.showReplacingSnackbar(event.message)
-                }
+                is SuSFSUiEvent.Error ->
+                    snackBarHost.showReplacingSnackbar(event.message.ifBlank { operationFailedMsg })
             }
         }
     }
