@@ -130,7 +130,11 @@ fun rememberRepositoryInstallDialog(): (CatalogModule, ModuleReleaseAsset, () ->
                     expected = asset.expected,
                     onFailed = { state -> Toast.makeText(context, downloadFailureMessage(context, state), Toast.LENGTH_LONG).show() },
                     onDownloaded = { uri ->
-                        if (canEnqueue()) installRepositoryModule(uri, module, asset, canEnqueue)
+                        if (canEnqueue()) {
+                            installRepositoryModule(uri, module, asset, canEnqueue)
+                        } else {
+                            Toast.makeText(context, R.string.repo_update_unverifiable, Toast.LENGTH_LONG).show()
+                        }
                     },
                     onDownloading = {
                         launch(Dispatchers.Main) {
