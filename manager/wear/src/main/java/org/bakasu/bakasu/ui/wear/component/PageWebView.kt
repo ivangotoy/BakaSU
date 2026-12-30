@@ -86,11 +86,12 @@ internal fun PageWebView(
     pageLoadVersion: Int = 0,
 ) {
     val round = LocalConfiguration.current.isScreenRound
+    val fontScale = LocalConfiguration.current.fontScale
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val lifecycleState by lifecycle.currentStateFlow.collectAsState()
     val screenActive = enabled && LocalScreenIsActive.current && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
     var scaleIndex by remember(webView) { mutableIntStateOf(0) }
-    var textPercent by remember(webView) { mutableIntStateOf(webView.settings.textZoom) }
+    var textPercent by remember(webView, fontScale) { mutableIntStateOf((fontScale * 100).toInt()) }
     var resetPosition by remember(webView) { mutableIntStateOf(0) }
     var toolsOpen by remember(webView) { mutableStateOf(false) }
     val scaleEnabled = (webView as? ViewportWebView)?.pageScaleEnabled ?: true
