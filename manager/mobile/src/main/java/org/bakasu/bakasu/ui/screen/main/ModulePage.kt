@@ -803,7 +803,7 @@ private fun ModuleList(
     val pickShortcutIconLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
     ) { uri ->
-        shortcutIconUri = uri?.toString()
+        if (uri != null) shortcutIconUri = uri.toString()
     }
 
     val shortcutPreviewIcon = remember { mutableStateOf<ImageBitmap?>(null) }
