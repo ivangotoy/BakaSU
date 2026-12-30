@@ -97,7 +97,8 @@ fun MainScreen(
             if (page !in pages.indices) return@remember
             uiSelectedPage = page
 
-            if (page == pagerState.currentPage) {
+            // the nearest page is not there yet while an offset is left
+            if (page == pagerState.currentPage && pagerState.currentPageOffsetFraction == 0f) {
                 if (animateJob != null && lastRequestedPage != page) {
                     animateJob?.cancel()
                     animateJob = null
