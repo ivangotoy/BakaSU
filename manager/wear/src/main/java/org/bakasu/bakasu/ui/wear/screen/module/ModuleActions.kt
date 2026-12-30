@@ -188,7 +188,9 @@ fun ExecuteModulePage(moduleId: String, requests: ReceiveChannel<String>, onBack
     }
     LaunchedEffect(viewModel) {
         for (id in requests) {
-            if (id != moduleId || viewModel.state.value.running) continue
+            val state = viewModel.state.value
+            // the script of a run that ended with the app may still be at work
+            if (id != moduleId || state.running || state.interrupted) continue
             successful = null
             viewModel.dispatch(ExecuteModuleActionUiAction.Execute)
         }
