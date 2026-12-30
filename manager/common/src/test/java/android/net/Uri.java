@@ -2,6 +2,8 @@ package android.net;
 
 /** JVM stand-in for the android.jar stub: parse() keeps scheme, authority, host and path (java.net.URI rules). */
 public abstract class Uri implements Comparable<Uri> {
+    public static final Uri EMPTY = parse("");
+
     public abstract String getScheme();
 
     public abstract String getHost();
@@ -9,6 +11,8 @@ public abstract class Uri implements Comparable<Uri> {
     public abstract String getAuthority();
 
     public abstract String getPath();
+
+    public abstract String getLastPathSegment();
 
     public static Uri parse(String uriString) {
         return new Parsed(java.net.URI.create(uriString), uriString);
@@ -46,6 +50,13 @@ public abstract class Uri implements Comparable<Uri> {
         @Override
         public String getPath() {
             return uri.getRawPath();
+        }
+
+        @Override
+        public String getLastPathSegment() {
+            String path = uri.getRawPath();
+            if (path == null || path.isEmpty()) return null;
+            return java.net.URI.create("/" + path.substring(path.lastIndexOf('/') + 1)).getPath().substring(1);
         }
 
         @Override

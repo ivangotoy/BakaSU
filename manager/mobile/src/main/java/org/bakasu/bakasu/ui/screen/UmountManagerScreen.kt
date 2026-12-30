@@ -184,7 +184,15 @@ fun UmountManagerScreen() {
                         Spacer(modifier = Modifier.height(16.dp))
                     }
 
-                    if (uiState.umountPaths.isEmpty()) {
+                    if (uiState.loadFailed) {
+                        item {
+                            WarningCard(
+                                modifier = Modifier.padding(horizontal = ScreenEdgePadding),
+                                message = stringResource(R.string.operation_failed),
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                        }
+                    } else if (uiState.umountPaths.isEmpty()) {
                         item {
                             WarningCard(
                                 modifier = Modifier.padding(horizontal = ScreenEdgePadding),
@@ -279,6 +287,7 @@ fun AddUmountPathDialog(
 ) {
     var path by remember { mutableStateOf("") }
     var flags by remember { mutableStateOf("0") }
+    val add = UmountManagerUiAction.Add.fromInput(path, flags)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -309,10 +318,9 @@ fun AddUmountPathDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    val flagsInt = flags.toIntOrNull() ?: 0
-                    onConfirm(path, flagsInt)
+                    if (add != null) onConfirm(add.path, add.flags)
                 },
-                enabled = path.isNotBlank(),
+                enabled = add != null,
             ) {
                 Text(stringResource(android.R.string.ok))
             }

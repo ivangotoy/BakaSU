@@ -40,7 +40,7 @@ internal fun OkHttpClient.documentResponse(initial: Request, policy: DocumentPol
         val client = if (transport.proxy?.type() == Proxy.Type.HTTP || transport.socketFactory is Socks5SocketFactory) {
             transport
         } else {
-            transport.newBuilder().dns(DocumentDns(dns, allowPrivate)).build()
+            transport.newBuilder().dns(DocumentDns(dns, host, allowPrivate)).build()
         }
         val call = client.newCall(request)
         budget?.let {
@@ -59,10 +59,11 @@ internal fun OkHttpClient.documentResponse(initial: Request, policy: DocumentPol
     throw IOException("Too many document redirects")
 }
 
-internal data class DocumentDns(private val delegate: Dns, private val allowPrivate: Boolean) : Dns {
+internal data class DocumentDns(private val delegate: Dns, private val host: String, private val allowPrivate: Boolean) : Dns {
     override fun lookup(hostname: String): List<InetAddress> {
         val addresses = delegate.lookup(hostname)
-        if (addresses.isEmpty() || (!allowPrivate && addresses.any { !isPublicDocumentAddress(it) })) {
+        // OkHttp also resolves the name of a system proxy here; that one may be local
+        if (addresses.isEmpty() || (!allowPrivate && hostname == host && addresses.any { !isPublicDocumentAddress(it) })) {
             throw UnknownHostException("Private document address not allowed")
         }
         return addresses

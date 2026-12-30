@@ -121,7 +121,7 @@ fun OpenRedirectTab(
         }
 
         susfsEntryList(
-            entries = entries.toList(),
+            entries = entries.sortedBy { it.target_path },
             addEntryTitle = manualAddTitle,
             emptyTitle = noEntriesMsg,
             emptyDescription = noEntriesHint,

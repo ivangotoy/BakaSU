@@ -680,11 +680,14 @@ class KsuCliRepository(context: Context) {
             .to(ArrayList(), null).exec().isSuccess
     }
 
-    fun runCmd(shell: Shell, cmd: String): String = shell.newJob()
-        .add(cmd)
-        .to(mutableListOf<String>(), null)
-        .exec().out
-        .joinToString("\n")
+    fun runCmd(shell: Shell, cmd: String): String {
+        val result = shell.newJob()
+            .add(cmd)
+            .to(mutableListOf<String>(), null)
+            .exec()
+        check(result.isSuccess) { "code: ${result.code}" }
+        return result.out.joinToString("\n")
+    }
 
     fun forceStopApp(packageName: String, userId: Int) {
         val shell = getRootShell()
@@ -715,7 +718,7 @@ class KsuCliRepository(context: Context) {
             }
 
             val prop = Properties()
-            metaModuleProp.newInputStream().use { prop.load(it) }
+            metaModuleProp.newInputStream().bufferedReader().use { prop.load(it) }
 
             val name = prop.getProperty("name") ?: "None"
             Log.i(TAG, "Meta module implement: $name")
@@ -740,7 +743,7 @@ class KsuCliRepository(context: Context) {
                 if (!propFile.isFile) continue
 
                 val properties = Properties()
-                propFile.newInputStream().use { properties.load(it) }
+                propFile.newInputStream().bufferedReader().use { properties.load(it) }
                 properties.getProperty("name")?.takeIf { it.isNotBlank() } ?: continue
             } catch (e: IOException) {
                 Log.w(TAG, "Failed to read module.prop for $moduleId", e)
@@ -782,7 +785,7 @@ class KsuCliRepository(context: Context) {
             runCmd(shell, cmd).trim()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to list umount paths", e)
-            ""
+            throw e
         }
     }
 
@@ -810,7 +813,7 @@ class KsuCliRepository(context: Context) {
             runCmd(shell, cmd).trim()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to list umount paths", e)
-            ""
+            throw e
         }
     }
 }

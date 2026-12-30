@@ -58,11 +58,7 @@ class NetworkStatusRepository(
         val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
         // A Wear companion can deliver Internet traffic over an unvalidated proxy network.
         if (device == ManagerDevice.WEAR) return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        val hasTransport = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
-            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-        return hasTransport &&
-            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
             capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 }
