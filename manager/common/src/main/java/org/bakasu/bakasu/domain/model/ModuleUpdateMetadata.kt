@@ -5,4 +5,4 @@ data class ModuleUpdateMetadata(
     val version: String,
     val changelog: String,
     val versionCode: Int = 0,
-)
+) : java.io.Serializable

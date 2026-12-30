@@ -18,6 +18,7 @@ import org.bakasu.bakasu.domain.usecase.SaveModuleActionLogUseCase
 data class ExecuteModuleActionUiState(
     val output: String = "",
     val running: Boolean = true,
+    val successful: Boolean? = null,
 )
 
 sealed interface ExecuteModuleActionUiAction {
@@ -62,7 +63,7 @@ class ExecuteModuleActionViewModel(
                     is ModuleActionUpdate.Output -> appendOutput(update.text, update.isError)
 
                     is ModuleActionUpdate.Completed -> {
-                        mutableState.update { it.copy(running = false) }
+                        mutableState.update { it.copy(running = false, successful = update.successful) }
                         mutableEvents.emit(ExecuteModuleActionUiEvent.Completed(update.successful))
                     }
                 }

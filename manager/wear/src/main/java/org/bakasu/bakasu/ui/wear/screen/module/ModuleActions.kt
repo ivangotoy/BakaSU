@@ -166,18 +166,20 @@ fun ModuleChangelogPage(module: InstalledModule?, onBack: () -> Unit) {
 fun ExecuteModulePage(moduleId: String, onBack: () -> Unit, onCompleted: () -> Unit) {
     val viewModel = koinViewModel<ExecuteModuleActionViewModel>(parameters = { parametersOf(moduleId) })
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var successful by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var completed by rememberSaveable { mutableStateOf(false) }
     val navigator = rememberNavigator(onExit = onBack, initialRoute = Route.OperationStatus)
     var result by remember { mutableStateOf<String?>(null) }
     val saved = stringResource(R.string.log_saved)
     val failed = stringResource(R.string.operation_failed)
+    // from the state: the event is lost while the page is rebuilt
+    LaunchedEffect(state.running) {
+        if (!state.running && !completed) onCompleted()
+        completed = !state.running
+    }
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
-                is ExecuteModuleActionUiEvent.Completed -> {
-                    successful = event.successful
-                    onCompleted()
-                }
+                is ExecuteModuleActionUiEvent.Completed -> Unit
 
                 is ExecuteModuleActionUiEvent.LogSaved -> result = saved
 
@@ -201,14 +203,14 @@ fun ExecuteModulePage(moduleId: String, onBack: () -> Unit, onCompleted: () -> U
                 Chip(
                     spec,
                     stringResource(
-                        when (successful) {
+                        when (state.successful) {
                             true -> R.string.module_action_success
                             false -> R.string.operation_failed
                             null -> AppR.string.wear_running
                         },
                     ),
                     secondaryLabel = lines.lastOrNull { it.isNotBlank() },
-                    icon = when (successful) {
+                    icon = when (state.successful) {
                         true -> Icons.Rounded.CheckCircle
                         false -> Icons.Rounded.Error
                         null -> Icons.Rounded.PlayArrow

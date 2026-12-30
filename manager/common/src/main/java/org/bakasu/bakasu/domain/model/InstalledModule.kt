@@ -22,7 +22,7 @@ data class InstalledModule(
     val webUiIconPath: String?,
     val dirId: String,
     val moduleUpdate: ModuleUpdateMetadata?,
-)
+) : java.io.Serializable
 
 class ModuleActions(module: InstalledModule, removalPending: Boolean) {
     val active = module.enabled && !module.remove && !module.update

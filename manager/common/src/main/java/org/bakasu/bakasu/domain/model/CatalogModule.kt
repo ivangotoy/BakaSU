@@ -34,7 +34,7 @@ data class ModuleRelease(
     val releaseUrl: String = "",
     val attestationUrl: String? = null,
     val immutable: Boolean = false,
-)
+) : java.io.Serializable
 
 data class CatalogModule(
     val moduleId: String,
