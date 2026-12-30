@@ -84,6 +84,9 @@ suspend fun resolveLaunchIntent(context: Context, intent: Intent, intentToken: S
         }
 
         else -> when {
+            // a shortcut that was refused above
+            intent.data?.scheme == SCHEME_KSU -> null
+
             intent.data != null -> arrayListOf(intent.data!!)
 
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
@@ -102,6 +105,15 @@ suspend fun resolveLaunchIntent(context: Context, intent: Intent, intentToken: S
             zipFileDetector.parseZipFile(context, uri)
         }.filter { it.type != ZipType.UNKNOWN }
     }
+
+    if (zipFileInfos.size < zipUri.size) {
+        Toast.makeText(
+            context,
+            context.getString(R.string.script_error_corrupt),
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+    if (zipFileInfos.isEmpty()) return null
 
     val hasKernel = zipFileInfos.any { it.type == ZipType.KERNEL }
     val hasModule = zipFileInfos.any { it.type == ZipType.MODULE }
