@@ -2,6 +2,7 @@
 #include <linux/fs.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
 #include <linux/sched/task.h>
+#include <linux/sched/signal.h>
 #else
 #include <linux/sched.h>
 #endif
@@ -170,8 +171,26 @@ static void ksu_task_work_dispatcher(struct callback_head *cb)
 }
 #endif
 
-// 0 once the callback is queued (or run); otherwise it never runs and the caller still owns data
-int ksu_run_in_init_if_possible(void (*callback)(void *), void *data)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)
+static int add_init_work(struct task_struct *tsk, struct callback_head *cb, bool wake)
+{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 8, 0)
+    return task_work_add(tsk, cb, wake ? TWA_SIGNAL : TWA_RESUME);
+#else
+    unsigned long flags;
+    int ret = task_work_add(tsk, cb, TWA_RESUME);
+
+    // no TWA_SIGNAL yet: interrupt its wait as the freezer does, get_signal() runs the work first
+    if (!ret && wake && lock_task_sighand(tsk, &flags)) {
+        signal_wake_up(tsk, 0);
+        unlock_task_sighand(tsk, &flags);
+    }
+    return ret;
+#endif
+}
+#endif
+
+static int run_in_init(void (*callback)(void *), void *data, bool wake)
 {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)
     struct task_struct *tsk;
@@ -198,7 +217,7 @@ int ksu_run_in_init_if_possible(void (*callback)(void *), void *data)
     tw->data = data;
     tw->cb.func = ksu_task_work_dispatcher;
 
-    ret = task_work_add(tsk, &tw->cb, TWA_RESUME);
+    ret = add_init_work(tsk, &tw->cb, wake);
     if (ret) {
         kfree(tw);
         pr_warn("ksu run in init add task_work failed\n");
@@ -211,6 +230,19 @@ put_task:
     callback(data);
     return 0;
 #endif
+}
+
+// 0 once the callback is queued (or run); otherwise it never runs and the caller still owns data
+int ksu_run_in_init_if_possible(void (*callback)(void *), void *data)
+{
+    return run_in_init(callback, data, false);
+}
+
+// The same, but init is woken for it: after the start it can sleep for long. Its main loop waits
+// again after an interruption, a suspend interrupts it in the same way.
+int ksu_run_in_init_now(void (*callback)(void *), void *data)
+{
+    return run_in_init(callback, data, true);
 }
 
 struct key *init_session_keyring = NULL;

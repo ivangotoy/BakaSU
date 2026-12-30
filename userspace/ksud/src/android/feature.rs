@@ -10,11 +10,12 @@ use const_format::concatcp;
 
 use crate::feature_id::{FeatureId, parse_feature_id};
 use crate::{
-    android::{ksucalls, module, sulog},
+    android::{ksucalls, module, sulog, utils},
     defs,
 };
 
 const FEATURE_CONFIG_PATH: &str = concatcp!(defs::WORKING_DIR, ".feature_config");
+const FEATURES_NOTE_PATH: &str = concatcp!(defs::WORKING_DIR, ".features_note");
 #[allow(clippy::unreadable_literal)]
 const FEATURE_MAGIC: u32 = 0x7f4b5355;
 const FEATURE_VERSION: u32 = 1;
@@ -39,6 +40,31 @@ fn set_kernel_feature(feature_id: FeatureId, value: u64) -> Result<()> {
 
 fn is_forced(id: u32) -> bool {
     ksucalls::get_feature(id).is_ok_and(|state| state.forced)
+}
+
+/// Whether this start has loaded the saved values, None without a note of it
+fn noted_loaded() -> Option<bool> {
+    let note = std::fs::read_to_string(FEATURES_NOTE_PATH).ok()?;
+    let (id, state) = note.split_once(' ')?;
+    (id == utils::read_boot_id().ok()?).then_some(state == "loaded")
+}
+
+fn note_loaded(loaded: bool) {
+    let state = if loaded { "loaded" } else { "skipped" };
+    let result = utils::ensure_dir_exists(defs::WORKING_DIR)
+        .and_then(|()| utils::read_boot_id())
+        .and_then(|id| Ok(std::fs::write(FEATURES_NOTE_PATH, format!("{id} {state}"))?));
+    if let Err(err) = result {
+        log::warn!("failed to note the features as {state}: {err:#}");
+    }
+}
+
+/// The kernel holds its defaults until `init_features`, which safe mode skips. After a soft
+/// reboot it still holds the values of before.
+pub fn note_start() {
+    if noted_loaded() != Some(true) {
+        note_loaded(false);
+    }
 }
 
 pub fn load_binary_config() -> Result<HashMap<u32, u64>> {
@@ -97,7 +123,7 @@ pub fn load_binary_config() -> Result<HashMap<u32, u64>> {
 }
 
 pub fn save_binary_config(features: &HashMap<u32, u64>) -> Result<()> {
-    crate::android::utils::ensure_dir_exists(Path::new(defs::WORKING_DIR))?;
+    utils::ensure_dir_exists(Path::new(defs::WORKING_DIR))?;
 
     let path = Path::new(FEATURE_CONFIG_PATH);
     // written to a temp file and renamed over the config: an interrupted save keeps the old one
@@ -363,6 +389,7 @@ pub fn load_config_and_apply() -> Result<()> {
     if !refused.is_empty() {
         bail!("Failed to set feature(s): {}", refused.join(", "));
     }
+    note_loaded(true);
     println!("Feature configuration loaded and applied");
     Ok(())
 }
@@ -372,6 +399,14 @@ pub fn save_config(only: Option<&str>) -> Result<()> {
     // Keep persisted values of forced features, they are in effect again once
     // the boot config no longer forces them.
     let mut features = load_binary_config().unwrap_or_default();
+    if only.is_none()
+        && !features.is_empty()
+        && !noted_loaded().unwrap_or_else(|| !utils::is_safe_mode())
+    {
+        bail!(
+            "This start did not load the saved features (safe mode), saving all would replace them by the defaults. Save a changed one by its name: ksud feature save <id>"
+        );
+    }
     // A feature an active module manages holds the module's value, not the user's: keep the
     // saved one, like init_features, so it is back once the module is gone
     let managed = managed_feature_ids();
@@ -391,6 +426,9 @@ pub fn save_config(only: Option<&str>) -> Result<()> {
     }
 
     save_binary_config(&features)?;
+    if only.is_none() {
+        note_loaded(true);
+    }
     println!(
         "Current feature states saved to config file ({} features)",
         features.len()
@@ -453,6 +491,7 @@ pub fn init_features() -> Result<()> {
     log::info!("Initializing features from config...");
 
     let features = load_binary_config()?;
+    note_loaded(true);
     // ids managed by active modules are not applied, but keep their saved values
     let mut to_apply = features.clone();
 

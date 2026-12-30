@@ -494,12 +494,6 @@ fn open_log_writer_for_day(day: &str, max_file_size: u64) -> Result<(u32, u64, L
     Ok((index, current_size, writer))
 }
 
-fn read_boot_id() -> Result<String> {
-    let boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id")
-        .context("failed to read /proc/sys/kernel/random/boot_id")?;
-    Ok(boot_id.trim().to_string())
-}
-
 fn try_lock_file(file: &File) -> io::Result<bool> {
     let ret = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
     if ret == 0 {
@@ -721,7 +715,7 @@ fn write_session_marker(
 fn run_sulog_session(restart_count: u64) -> Result<SessionExitReason> {
     let sulog_fd = open_sulog_fd().context("failed to open sulog fd")?;
     let mut writer = DailyLogWriter::open()?;
-    let boot_id = read_boot_id()?;
+    let boot_id = utils::read_boot_id()?;
 
     let epoll_raw = unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) };
     if epoll_raw < 0 {

@@ -37,6 +37,8 @@ fn request_fastbootd_reboot() -> bool {
 }
 
 pub fn on_post_fs_data() -> Result<()> {
+    feature::note_start();
+
     if let Err(e) = ksucalls::ensure_uapi_version_matched() {
         error!("{e:#}, skip on_post_fs_data");
         return Ok(());
