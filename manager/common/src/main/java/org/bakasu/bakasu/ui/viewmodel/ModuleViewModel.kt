@@ -234,16 +234,17 @@ class ModuleViewModel(
     private fun isModuleUpdateCheckEnabled(): Boolean = getPreferences().let { it.checkModuleUpdate ?: it.checkManagerUpdate }
 
     private suspend fun refreshNow(manual: Boolean) {
-        refreshInstalledModules(manual, isModuleUpdateCheckEnabled())
+        refreshInstalledModules(manual, isModuleUpdateCheckEnabled()) {
+            controls.update {
+                it.copy(
+                    isNeedRefresh = false,
+                    sortEnabledSnapshot = currentEnabledSnapshot(),
+                    loadError = null,
+                )
+            }
+            mutableEvents.tryEmit(ModuleUiEvent.RefreshCompleted)
+        }
             .onSuccess { needsLocalNetworkPermission ->
-                controls.update {
-                    it.copy(
-                        isNeedRefresh = false,
-                        sortEnabledSnapshot = currentEnabledSnapshot(),
-                        loadError = null,
-                    )
-                }
-                mutableEvents.tryEmit(ModuleUiEvent.RefreshCompleted)
                 if (needsLocalNetworkPermission) mutableEvents.emit(ModuleUiEvent.LocalNetworkPermissionRequired)
             }
             .onFailure { error ->

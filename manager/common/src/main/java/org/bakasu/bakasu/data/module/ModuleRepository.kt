@@ -38,14 +38,23 @@ class ModuleRepository(
     // dirIds whose update check is still due; changed under refreshMutex only
     @Volatile
     private var uncheckedModules = emptySet<String>()
+
+    // which update check asked for a module last; changed under updateCheckMutex only
+    private val lastCheck = mutableMapOf<UpdateKey, Int>()
+
+    @Volatile
+    private var checksEnded = 0
     private val mutableInstalledModules = MutableStateFlow(InstalledModulesState())
     val installedModules: StateFlow<InstalledModulesState> =
         mutableInstalledModules.asStateFlow()
 
+    /** [onListRead]: the list is up to date, the update check that follows can take as long as a server lets it wait. */
     suspend fun refreshInstalledModules(
         manual: Boolean,
         checkUpdates: Boolean,
+        onListRead: () -> Unit = {},
     ): Result<Boolean> = withContext(Dispatchers.IO) {
+        val checksBefore = checksEnded
         val pendingChecks = mutableListOf<InstalledModule>()
         refreshMutex.withLock {
             mutableInstalledModules.update { it.copy(refreshing = true) }
@@ -83,37 +92,42 @@ class ModuleRepository(
             }.onFailure {
                 mutableInstalledModules.update { current -> current.copy(refreshing = false) }
             }
-        }.mapCatching {
+        }.onSuccess { onListRead() }.mapCatching {
             updateCheckMutex.withLock {
-                // an earlier check may have finished while this one waited
-                val dueChecks = pendingChecks.filter { manual || it.dirId in uncheckedModules }
+                // an earlier check may have asked for a module while this one waited, also in vain
+                val dueChecks = pendingChecks.filter {
+                    manual || (it.dirId in uncheckedModules && (lastCheck[it.updateKey()] ?: 0) <= checksBefore)
+                }
                 if (dueChecks.isEmpty() || !networkStatusRepository.isAvailable()) return@mapCatching false
 
                 val updateResults = coroutineScope {
                     dueChecks.map { module ->
                         async {
-                            Triple(module.dirId, module.updateJson, module.versionCode) to
-                                checkUpdate(module.updateJson, module.versionCode, forceNetwork = manual)
+                            checkUpdate(module.updateJson, module.versionCode, forceNetwork = manual)
+                                .also { applyUpdateResult(module.updateKey(), it) }
                         }
-                    }.awaitAll().toMap()
+                    }.awaitAll()
                 }
-                refreshMutex.withLock {
-                    mutableInstalledModules.update { current ->
-                        current.copy(
-                            modules = current.modules.map { module ->
-                                val result = updateResults[Triple(module.dirId, module.updateJson, module.versionCode)]
-                                if (result == null || module.remove) return@map module
-                                // not due again: a grant brings a manual refresh, a denial must not ask each time
-                                if (result.isSuccess || result.exceptionOrNull() is LocalNetworkPermissionRequiredException) {
-                                    uncheckedModules -= module.dirId
-                                }
-                                if (result.isSuccess) module.copy(moduleUpdate = result.getOrNull()) else module
-                            },
-                        )
-                    }
-                }
-                updateResults.values.any { it.exceptionOrNull() is LocalNetworkPermissionRequiredException }
+                checksEnded++
+                dueChecks.forEach { lastCheck[it.updateKey()] = checksEnded }
+                updateResults.any { it.exceptionOrNull() is LocalNetworkPermissionRequiredException }
             }
+        }
+    }
+
+    // each answer at once: another server may let the check wait
+    private suspend fun applyUpdateResult(key: UpdateKey, result: Result<ModuleUpdateMetadata?>) = refreshMutex.withLock {
+        mutableInstalledModules.update { current ->
+            current.copy(
+                modules = current.modules.map { module ->
+                    if (module.updateKey() != key || module.remove) return@map module
+                    // not due again: a grant brings a manual refresh, a denial must not ask each time
+                    if (result.isSuccess || result.exceptionOrNull() is LocalNetworkPermissionRequiredException) {
+                        uncheckedModules -= module.dirId
+                    }
+                    if (result.isSuccess) module.copy(moduleUpdate = result.getOrNull()) else module
+                },
+            )
         }
     }
 
@@ -228,6 +242,10 @@ class ModuleRepository(
         }
     }
 }
+
+private data class UpdateKey(val dirId: String, val updateJson: String, val versionCode: Int)
+
+private fun InstalledModule.updateKey() = UpdateKey(dirId, updateJson, versionCode)
 
 private fun JSONObject.getBooleanCompat(key: String, default: Boolean = false): Boolean = if (!has(key)) {
     default
