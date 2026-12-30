@@ -124,7 +124,30 @@
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="application/vnd.android.package-archive" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+
+                <data
+                    android:host="action"
+                    android:scheme="ksu" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+
+                <data
+                    android:host="webui"
+                    android:scheme="ksu" />
+            </intent-filter>
         </activity-alias>
+        <!-- Target of the connection notification: the icon switch disables MainActivity, never this entry. -->
+        <activity-alias
+            android:name="org.bakasu.bakasu.ui.BridgeActivityAlias"
+            android:targetActivity="org.bakasu.bakasu.ui.MainActivity"
+            android:exported="false" />
         <meta-data android:name="com.google.android.wearable.standalone" android:value="true" />
         <!-- Optional Wear SDK for crown haptics; cnwearoverlay falls back to the Xiaomi SDK. -->
         <uses-library
