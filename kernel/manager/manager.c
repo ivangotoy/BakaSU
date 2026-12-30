@@ -5,6 +5,7 @@
 #include <linux/sched.h>
 #include "manager_identity.h"
 #include "policy/uid_policy.h"
+#include "feature/dynamic_manager.h"
 #include "ksu.h"
 #include "uapi/supercall.h"
 #include "compat/kernel_compat.h"
@@ -75,6 +76,11 @@ void ksu_register_manager(u32 uid, u8 signature_index, int scan)
     u16 appid = uid % PER_USER_RANGE;
 
     mutex_lock(&ksu_uid_policy_mutex);
+    // the key may have been removed or replaced since the scan matched it
+    if (signature_index == KSU_SIGNATURE_INDEX_DYNAMIC_MANAGER && !ksu_dynamic_manager_valid_for_scan(scan)) {
+        mutex_unlock(&ksu_uid_policy_mutex);
+        return;
+    }
     spin_lock(&ksu_manager_list_write_lock);
 
     list_for_each_entry (pos, &ksu_manager_appid_list, list) {

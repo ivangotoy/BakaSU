@@ -5,6 +5,8 @@ mod android {
     use std::time::Duration;
 
     pub const BOOT_STAGE_TIMEOUT: Duration = Duration::from_secs(35);
+    /// What an uninstall.sh or metauninstall.sh gets when the boot stage has no time left
+    pub const UNINSTALL_SCRIPT_MIN_TIME: Duration = Duration::from_secs(2);
     pub const HOT_INSTALL_SCRIPT_TIMEOUT: Duration = Duration::from_secs(30);
     pub const EMULATED_SOFT_REBOOT_TIMEOUT: Duration = Duration::from_secs(5);
     pub const WAITSYS_READY_TIMEOUT: Duration = Duration::from_secs(2);

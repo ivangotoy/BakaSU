@@ -1513,10 +1513,34 @@ fn create_default_output(dir: &std::path::Path, kind: &str) -> std::io::Result<P
 }
 
 /// Write an output image; a failed (e.g. short) write removes the partial file instead of
-/// leaving a truncated image under the final name. A file that cannot be opened is left alone.
+/// leaving a truncated image under the final name. A file that cannot be opened is left alone, and
+/// one that has content (it may be the input image) is replaced only by a complete image.
 fn write_output_image(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    let mut file = File::create(path)?;
+    let mut file = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    let old = file.metadata()?;
+    if old.is_file() && old.len() > 0 {
+        // a link keeps pointing to the file
+        let target = path.canonicalize()?;
+        let dir = target.parent().unwrap_or(&target);
+        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+        temp.write_all(data)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            // only root can give a file away
+            let _ = std::os::unix::fs::fchown(temp.as_file(), Some(old.uid()), Some(old.gid()));
+        }
+        // shared storage has no owners and modes of its own
+        let _ = temp.as_file().set_permissions(old.permissions());
+        temp.as_file().sync_all()?;
+        temp.persist(target)?;
+        return Ok(());
+    }
     file.write_all(data).inspect_err(|_| {
         let _ = std::fs::remove_file(path);
     })
@@ -1621,6 +1645,22 @@ mod tests {
         let new = dir.path().join("new.img");
         super::write_output_image(&new, b"new image").unwrap();
         assert_eq!(std::fs::read(&new).unwrap(), b"new image");
+    }
+
+    #[test]
+    fn output_over_a_file_keeps_its_mode_and_the_link_to_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (image, link) = (dir.path().join("boot.img"), dir.path().join("link.img"));
+        std::fs::write(&image, b"earlier, longer image").unwrap();
+        std::fs::set_permissions(&image, std::fs::Permissions::from_mode(0o640)).unwrap();
+        std::os::unix::fs::symlink("boot.img", &link).unwrap();
+        super::write_output_image(&link, b"new image").unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read(&image).unwrap(), b"new image");
+        let mode = std::fs::metadata(&image).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]

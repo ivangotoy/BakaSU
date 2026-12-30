@@ -101,7 +101,7 @@ pub fn run(package_name: &String, kmi: Option<String>, allow_shell: bool) -> Res
         warn!("handle updated modules failed: {e}");
     }
 
-    if let Err(e) = prune_modules() {
+    if let Err(e) = prune_modules(ScriptWait::Until(Instant::now() + defs::BOOT_STAGE_TIMEOUT)) {
         warn!("prune modules failed: {e}");
     }
 

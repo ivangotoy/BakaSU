@@ -100,7 +100,7 @@ pub fn on_post_fs_data() -> Result<()> {
         warn!("handle updated modules failed: {e}");
     }
 
-    if let Err(e) = prune_modules() {
+    if let Err(e) = prune_modules(wait) {
         warn!("prune modules failed: {e}");
     }
 

@@ -17,10 +17,16 @@ static inline void ksu_throne_tracker_exit(void)
 static inline void track_throne(unsigned int flags)
 {
 }
+
+static inline int ksu_next_scan(void)
+{
+    return 0;
+}
 #else
 void ksu_throne_tracker_init(void);
 void ksu_throne_tracker_exit(void);
 void track_throne(unsigned int flags);
+int ksu_next_scan(void);
 #endif
 
 void ksu_handle_rename(struct dentry *old_dentry, struct dentry *new_dentry);

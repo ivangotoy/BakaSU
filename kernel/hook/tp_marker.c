@@ -112,9 +112,10 @@ void ksu_mark_running_process(void)
         bool ksu_root_process = uid == 0 && is_task_ksu_domain(cred);
         bool is_zygote_process = is_zygote(cred);
         bool is_shell = uid == 2000;
-        // before boot completed, we shall mark init for marking zygote
-        bool is_init = t->pid == 1;
-        ksu_mark_task(t, ksu_root_process || is_zygote_process || is_shell || is_init || ksu_is_allow_uid(uid));
+        // we shall mark init for marking zygote, and its children: one of them may be about to execute zygote,
+        // the others are unmarked at their execve (ksu_handle_init_mark_tracker)
+        bool is_init_process = t->pid == 1 || is_init(cred);
+        ksu_mark_task(t, ksu_root_process || is_zygote_process || is_shell || is_init_process || ksu_is_allow_uid(uid));
         put_cred(cred);
     }
     read_unlock(&tasklist_lock);

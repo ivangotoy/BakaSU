@@ -288,6 +288,12 @@ struct track_throne_struct {
 
 static atomic_t scan_count = ATOMIC_INIT(0);
 
+// a number above those of all scans that have begun
+int ksu_next_scan(void)
+{
+    return atomic_inc_return(&scan_count);
+}
+
 void do_track_throne(void *data)
 {
     struct track_throne_struct *tts = (struct track_throne_struct *)data;
@@ -303,7 +309,7 @@ void do_track_throne(void *data)
     char buf[KSU_MAX_PACKAGE_NAME];
     bool complete = false;
     // scans can overlap: the number keeps an older one from dropping what a newer one found
-    int scan = atomic_inc_return(&scan_count);
+    int scan = ksu_next_scan();
 
     // init uid list head
     INIT_LIST_HEAD(&uid_list);
