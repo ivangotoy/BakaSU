@@ -310,7 +310,8 @@ class KsuCliRepository(context: Context) {
         try {
             try {
                 val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot open module")
-                input.use { copyForInstall(it, file, expected) }
+                // a download in the shared Download folder has its size and hash in the fragment
+                input.use { copyForInstall(it, file, expected ?: uri.fragment?.let(RegistryDownloadStore::expectedFromDirName)) }
             } catch (error: IOException) {
                 if (error is DownloadVerificationException) uri.path?.let { RegistryDownloadStore.delete(root, File(it)) }
                 onStderr(context.getString(if (error is DownloadVerificationException) R.string.repo_install_verify_failed else R.string.repo_error_module_archive))
@@ -699,7 +700,8 @@ class KsuCliRepository(context: Context) {
         val shell = getRootShell()
         val result =
             shell.newJob()
-                .add("cmd package resolve-activity --user $userId --brief $packageName | tail -n 1 | xargs cmd activity start-activity --user $userId -n")
+                // the app chooses the name of its activity: its answer is one argument, or no start when it has several lines
+                .add("c=\"$(cmd package resolve-activity --user $userId --brief $packageName | tail -n +2)\"; case \"\$c\" in *\"\n\"*) ;; */*) cmd activity start-activity --user $userId -n \"\$c\" ;; esac")
                 .exec()
         Log.i(TAG, "launch $packageName of user $userId result: $result")
     }

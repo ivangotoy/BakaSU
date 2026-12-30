@@ -143,6 +143,8 @@ the repository:
 - The manager counts an APK signed with the fork key above as official, so a fork release
   does not show the "not the official manager" warning on the home page. Upstream's key counts
   as before; the kernel's registered dynamic manager counts too, which it does not upstream.
+- A module or script zip that the manager has downloaded is refused when the file in `Download` was
+  changed since. Launch and Restart start one activity of the app and pass nothing else on.
 
 ## Tests of the pipeline
 
