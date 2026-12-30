@@ -149,8 +149,7 @@ fun SuSFSPage(onBack: () -> Unit) {
         result = null
         viewModel.importScope.launch {
             try {
-                var successCount = 0
-                commands.forEach { if (awaitSuSFSBoolean(viewModel, it)) successCount++ }
+                val successCount = viewModel.importAll(scope, commands) { awaitSuSFSBoolean(viewModel, it) }
                 if (successCount > 0) awaitSuSFSConfig(viewModel) { SuSFSUiAction.Load(it) }
                 val failCount = commands.size - successCount
                 result = if (commands.size > 1) {
@@ -170,6 +169,7 @@ fun SuSFSPage(onBack: () -> Unit) {
 
     FeedbackEffect(result) { result = null }
     ActivityResumeEffect(viewModel) { refresh() }
+    LaunchedEffect(viewModel) { viewModel.importsEnded.collect { refresh() } }
     LaunchedEffect(viewModel) {
         viewModel.events.collect { if (it is SuSFSUiEvent.Error) result = it.message.ifBlank { failed } }
     }

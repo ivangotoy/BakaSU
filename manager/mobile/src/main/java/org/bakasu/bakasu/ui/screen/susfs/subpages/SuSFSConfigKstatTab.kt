@@ -220,10 +220,8 @@ fun SusKstatTab(
             configHelper.importScope.launch {
                 isLoading = true
                 var snackbarMessage: String? = null
-                var successCount = 0
-                var failCount = 0
-                paths.forEach { path ->
-                    val ok = awaitSuSFSBoolean(configHelper) { reply ->
+                val successCount = configHelper.importAll(scope, paths) { path ->
+                    awaitSuSFSBoolean(configHelper) { reply ->
                         SuSFSUiAction.AddSusKstat(
                             path = path,
                             type = type,
@@ -231,12 +229,8 @@ fun SusKstatTab(
                             reply = reply,
                         )
                     }
-                    if (ok) {
-                        successCount++
-                    } else {
-                        failCount++
-                    }
                 }
+                val failCount = paths.size - successCount
                 if (successCount > 0 && scope.isActive) {
                     entries = awaitSuSFSConfig(configHelper) { reply ->
                         SuSFSUiAction.Refresh(reply)

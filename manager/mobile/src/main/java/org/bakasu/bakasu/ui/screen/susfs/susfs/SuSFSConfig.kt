@@ -237,6 +237,10 @@ fun SuSFSConfigScreen() {
         }
     }
 
+    LaunchedEffect(refreshCoordinator) {
+        configHelper.importsEnded.collect { requestRefresh() }
+    }
+
     LaunchedEffect(configEnabled, defaultPage) {
         if (configEnabled == false && subpages[pagerState.currentPage].requirePersist) {
             pagerState.scrollToPage(defaultPage)
