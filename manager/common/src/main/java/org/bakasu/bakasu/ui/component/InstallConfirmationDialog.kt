@@ -2,8 +2,10 @@ package org.bakasu.bakasu.ui.component
 
 import android.content.Context
 import android.net.Uri
+import android.os.Parcelable
 import androidx.annotation.StringRes
 import java.io.InputStream
+import kotlinx.parcelize.Parcelize
 import org.bakasu.bakasu.R
 import org.bakasu.bakasu.data.file.withInstallArchive
 
@@ -27,6 +29,7 @@ enum class ZipType(@param:StringRes val resId: Int, @param:StringRes val unknown
     }
 }
 
+@Parcelize
 data class ZipFileInfo(
     val uri: Uri,
     val type: ZipType,
@@ -37,7 +40,7 @@ data class ZipFileInfo(
     val description: String = "",
     val kernelVersion: String = "",
     val supported: String = "",
-)
+) : Parcelable
 
 class ZipFileDetector {
     fun parseModuleInfo(context: Context, uri: Uri): ZipFileInfo {
