@@ -5,7 +5,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.text.Collator
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.bakasu.bakasu.data.module.ModulePreferencesRepository
 import org.bakasu.bakasu.domain.model.InstalledModule
 import org.bakasu.bakasu.domain.model.ManagerDevice
@@ -60,7 +63,9 @@ sealed interface ModuleUiAction {
     data object MarkNeedRefresh : ModuleUiAction
     data class UpdateCachedEnabled(val moduleId: String, val enabled: Boolean) : ModuleUiAction
     data class SetEnabled(val moduleId: String, val enabled: Boolean) : ModuleUiAction
-    data class SetRemoved(val moduleId: String, val removed: Boolean) : ModuleUiAction
+
+    /** [onSuccess] runs on a background thread, also when the page or the activity is gone by then. */
+    data class SetRemoved(val moduleId: String, val removed: Boolean, val onSuccess: () -> Unit = {}) : ModuleUiAction
     data object Reboot : ModuleUiAction
 }
 
@@ -209,7 +214,9 @@ class ModuleViewModel(
                 controls.update { it.copy(pendingRemovals = it.pendingRemovals + action.moduleId) }
                 viewModelScope.launch {
                     try {
-                        val successful = setModuleRemoved(action.moduleId, action.removed).isSuccess
+                        val successful = withContext(NonCancellable + Dispatchers.IO) {
+                            setModuleRemoved(action.moduleId, action.removed).onSuccess { action.onSuccess() }.isSuccess
+                        }
                         mutableEvents.emit(ModuleUiEvent.RemovedChanged(action.moduleId, action.removed, successful))
                     } finally {
                         controls.update { it.copy(pendingRemovals = it.pendingRemovals - action.moduleId) }
