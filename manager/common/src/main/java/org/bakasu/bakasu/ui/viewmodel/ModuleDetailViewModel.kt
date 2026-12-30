@@ -150,7 +150,7 @@ class ModuleDetailViewModel(
                 }
             }
             if (mutableState.value.documents.isNotEmpty()) loadReadme(retry = true)
-            mutableState.value.releaseDetails.filterValues { it.details?.notes == null && it.details?.releaseUrl == null }
+            mutableState.value.releaseDetails.filterValues { it.details?.notes == null || it.details?.releaseUrl == null }
                 .keys.forEach { loadReleaseDetails(it, retry = true) }
         }
     }
@@ -171,7 +171,9 @@ class ModuleDetailViewModel(
         if (module.registryMetadata != null || release !in module.releases || !isCurrent(module)) return
         val existing = mutableState.value.releaseDetails[release]
         if (existing?.loading == true || (!retry && existing != null)) return
-        val pending = ReleaseDetailsState()
+        // what is shown stays until a new answer replaces it
+        val shown = existing?.details
+        val pending = ReleaseDetailsState(details = shown?.copy(notesFailed = false))
         mutableState.update { it.copy(releaseDetails = it.releaseDetails + (release to pending)) }
         fun publish(transform: (ReleaseDetailsState) -> ReleaseDetailsState) {
             mutableState.update {
@@ -186,11 +188,26 @@ class ModuleDetailViewModel(
         }
         viewModelScope.launch {
             try {
-                getReleaseDetails(module, release, retry).collect { details -> publish { it.copy(details = details) } }
+                getReleaseDetails(module, release, retry).collect { details ->
+                    publish {
+                        it.copy(
+                            details = details.copy(
+                                title = details.title ?: shown?.title,
+                                publishedAt = details.publishedAt ?: shown?.publishedAt,
+                                releaseUrl = details.releaseUrl ?: shown?.releaseUrl,
+                                notes = details.notes ?: shown?.notes,
+                                notesFailed = details.notesFailed && shown?.notes == null,
+                            ),
+                        )
+                    }
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                publish { it.copy(details = it.details ?: ModuleReleaseDetails(notesFailed = release.changelogUrl.isNotBlank())) }
+                publish {
+                    val details = it.details ?: ModuleReleaseDetails()
+                    it.copy(details = details.copy(notesFailed = details.notes == null && release.changelogUrl.isNotBlank()))
+                }
             } finally {
                 publish { it.copy(loading = false) }
             }
