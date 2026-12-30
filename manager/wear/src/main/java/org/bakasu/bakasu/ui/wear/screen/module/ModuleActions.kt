@@ -25,6 +25,7 @@ import androidx.navigation3.runtime.NavKey
 import androidx.wear.compose.foundation.LocalScreenIsActive
 import androidx.wear.compose.material3.ButtonDefaults
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.launch
 import org.bakasu.bakasu.R
 import org.bakasu.bakasu.domain.model.CatalogModule
@@ -163,7 +164,7 @@ fun ModuleChangelogPage(module: InstalledModule?, onBack: () -> Unit) {
 }
 
 @Composable
-fun ExecuteModulePage(moduleId: String, onBack: () -> Unit, onCompleted: () -> Unit) {
+fun ExecuteModulePage(moduleId: String, requests: ReceiveChannel<String>, onBack: () -> Unit, onCompleted: () -> Unit) {
     val viewModel = koinViewModel<ExecuteModuleActionViewModel>(parameters = { parametersOf(moduleId) })
     val state by viewModel.state.collectAsStateWithLifecycle()
     var successful by rememberSaveable { mutableStateOf<Boolean?>(null) }
@@ -185,6 +186,14 @@ fun ExecuteModulePage(moduleId: String, onBack: () -> Unit, onCompleted: () -> U
             }
         }
     }
+    LaunchedEffect(viewModel) {
+        for (id in requests) {
+            // ksud refuses a second start while the script of an earlier run is still at work
+            if (id != moduleId || viewModel.state.value.running) continue
+            successful = null
+            viewModel.dispatch(ExecuteModuleActionUiAction.Execute)
+        }
+    }
     val lines = remember(state.output) { state.output.toLogLines() }
     val fullLog = stringResource(AppR.string.wear_full_log)
 
@@ -204,14 +213,14 @@ fun ExecuteModulePage(moduleId: String, onBack: () -> Unit, onCompleted: () -> U
                         when (successful) {
                             true -> R.string.module_action_success
                             false -> R.string.operation_failed
-                            null -> AppR.string.wear_running
+                            null -> if (state.running) AppR.string.wear_running else R.string.horizon_unknown_error
                         },
                     ),
                     secondaryLabel = lines.lastOrNull { it.isNotBlank() },
                     icon = when (successful) {
                         true -> Icons.Rounded.CheckCircle
                         false -> Icons.Rounded.Error
-                        null -> Icons.Rounded.PlayArrow
+                        null -> if (state.running) Icons.Rounded.PlayArrow else Icons.Rounded.Error
                     },
                 )
             }
@@ -277,7 +286,7 @@ internal fun EntryProviderScope<NavKey>.moduleEntries(
     }
     entry<Route.ModuleAction> { route ->
         val moduleViewModel = koinActivityViewModel<ModuleViewModel>()
-        ExecuteModulePage(route.id, navigator::back) { moduleViewModel.dispatch(ModuleUiAction.Refresh()) }
+        ExecuteModulePage(route.id, navigator.actionRequests, navigator::back) { moduleViewModel.dispatch(ModuleUiAction.Refresh()) }
     }
     entry<Route.ModuleUpdate> { route ->
         val moduleViewModel = installedModulesViewModel()
