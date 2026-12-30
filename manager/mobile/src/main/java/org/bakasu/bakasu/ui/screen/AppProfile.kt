@@ -200,6 +200,7 @@ fun AppProfileScreen(
             profile = profile,
             defaultUmountModules = uiState.defaultUmountModules,
             sepolicyValid = uiState.sepolicyValid,
+            refusedSaves = uiState.refusedSaves,
             onValidateSepolicy = {
                 viewModel.dispatch(AppProfileUiAction.ValidateSepolicy(it))
             },
@@ -239,6 +240,7 @@ private fun AppProfileInner(
     defaultUmountModules: Boolean = profile.umountModules,
     sepolicyValid: Boolean = true,
     onValidateSepolicy: (String) -> Unit = {},
+    refusedSaves: Int = 0,
     onViewTemplate: (id: String) -> Unit = {},
     onManageTemplate: () -> Unit = {},
     onControlApp: (AppControlAction) -> Unit,
@@ -324,15 +326,16 @@ private fun AppProfileInner(
             { current ->
                 Column {
                     if (current) {
-                        val initialMode = if (profile.rootUseDefault) {
+                        // Template is only stored once one is chosen.
+                        var choosingTemplate by rememberSaveable { mutableStateOf(false) }
+                        val mode = if (choosingTemplate) {
+                            Mode.Template
+                        } else if (profile.rootUseDefault) {
                             Mode.Default
                         } else if (profile.rootTemplate != null) {
                             Mode.Template
                         } else {
                             Mode.Custom
-                        }
-                        var mode by rememberSaveable {
-                            mutableStateOf(initialMode)
                         }
 
                         Surface(
@@ -362,7 +365,7 @@ private fun AppProfileInner(
                                         ),
                                     )
                                 }
-                                mode = it
+                                choosingTemplate = it == Mode.Template
                             }
                         }
 
@@ -404,6 +407,7 @@ private fun AppProfileInner(
                                             profile = profile,
                                             sepolicyValid = sepolicyValid,
                                             onValidateSepolicy = onValidateSepolicy,
+                                            refusedSaves = refusedSaves,
                                             onProfileChange = onProfileChange,
                                         )
                                     }

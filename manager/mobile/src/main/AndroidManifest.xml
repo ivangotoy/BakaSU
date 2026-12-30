@@ -158,5 +158,9 @@
             android:name="org.bakasu.bakasu.ui.screen.themeSettings.crop.BackgroundCropActivity"
             android:exported="false"
             android:theme="@style/Theme.KernelSU" />
+
+        <receiver
+            android:name="org.bakasu.bakasu.ui.util.ShortcutPinnedReceiver"
+            android:exported="false" />
     </application>
 </manifest>

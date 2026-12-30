@@ -50,6 +50,7 @@ fun RootProfileConfig(
     profile: AppProfile,
     sepolicyValid: Boolean = true,
     onValidateSepolicy: (String) -> Unit = {},
+    refusedSaves: Int = 0,
     onProfileChange: (AppProfile) -> Unit,
 ) {
     SegmentedColumn {
@@ -57,6 +58,7 @@ fun RootProfileConfig(
             profile,
             sepolicyValid,
             onValidateSepolicy,
+            refusedSaves,
             onProfileChange,
         )
     }
@@ -66,10 +68,11 @@ fun SegmentedColumnScope.rootProfileConfig(
     profile: AppProfile,
     sepolicyValid: Boolean,
     onValidateSepolicy: (String) -> Unit,
+    refusedSaves: Int = 0,
     onProfileChange: (AppProfile) -> Unit,
 ) {
     item {
-        UidPanel(uid = profile.uid, label = "uid", onUidChange = {
+        UidPanel(uid = profile.uid, label = "uid", refusedSaves = refusedSaves, onUidChange = {
             onProfileChange(
                 profile.copy(
                     uid = it,
@@ -80,7 +83,7 @@ fun SegmentedColumnScope.rootProfileConfig(
     }
 
     item {
-        UidPanel(uid = profile.gid, label = "gid", onUidChange = {
+        UidPanel(uid = profile.gid, label = "gid", refusedSaves = refusedSaves, onUidChange = {
             onProfileChange(
                 profile.copy(
                     gid = it,
@@ -248,7 +251,7 @@ fun CapsPanel(
 }
 
 @Composable
-private fun UidPanel(uid: Int, label: String, onUidChange: (Int) -> Unit) {
+private fun UidPanel(uid: Int, label: String, refusedSaves: Int, onUidChange: (Int) -> Unit) {
     var lastValidText by remember { mutableStateOf(uid.toString()) }
     val keyboardController = LocalSoftwareKeyboardController.current
 
@@ -269,8 +272,22 @@ private fun UidPanel(uid: Int, label: String, onUidChange: (Int) -> Unit) {
         },
     )
 
+    // Back to the stored number after a refusal; what was typed since then stays and is saved below.
+    LaunchedEffect(refusedSaves) {
+        if ((lastValidText.toIntOrNull() ?: 0) != uid) {
+            val refusedText = lastValidText
+            lastValidText = uid.toString()
+            if (state.text.toString() == refusedText) {
+                state.edit {
+                    replace(0, length, lastValidText)
+                }
+            }
+        }
+    }
+
     LaunchedEffect(state.text) {
         val currentText = state.text.toString()
+        if (currentText == lastValidText) return@LaunchedEffect
 
         if (currentText.isEmpty()) {
             lastValidText = ""

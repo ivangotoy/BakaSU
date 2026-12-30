@@ -1,6 +1,8 @@
 package org.bakasu.bakasu.ui.util
 
 import android.app.AppOpsManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -153,7 +155,7 @@ class Shortcut(
 
         val pinned = try {
             Log.d(TAG, "$logPrefix: requestPinShortcut() called for moduleId=$moduleId")
-            val result = ShortcutManagerCompat.requestPinShortcut(context, shortcut, null)
+            val result = ShortcutManagerCompat.requestPinShortcut(context, shortcut, pinnedCallback(context))
             Log.d(TAG, "$logPrefix: requestPinShortcut() result=$result")
             result
         } catch (t: Throwable) {
@@ -162,17 +164,21 @@ class Shortcut(
         }
 
         if (pinned) {
-            Log.d(TAG, "$logPrefix: pinned shortcut created successfully for moduleId=$moduleId")
-            Toast.makeText(
-                context,
-                context.getString(R.string.module_shortcut_created),
-                Toast.LENGTH_SHORT,
-            ).show()
+            Log.d(TAG, "$logPrefix: launcher asks the user for moduleId=$moduleId")
         } else {
             Log.w(TAG, "$logPrefix: pinned shortcut not created, showing permission hint for moduleId=$moduleId")
             showShortcutPermissionHint(context)
         }
     }
+
+    // The text goes along: before Android 13 only the activity's context has the language of the app.
+    private fun pinnedCallback(context: Context) = PendingIntent.getBroadcast(
+        context,
+        0,
+        Intent(context, ShortcutPinnedReceiver::class.java)
+            .putExtra(Intent.EXTRA_TEXT, context.getString(R.string.module_shortcut_created)),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    ).intentSender
 
     fun hasModuleActionShortcut(context: Context, moduleId: String): Boolean {
         val id = "module_action_$moduleId"
@@ -409,5 +415,12 @@ class Shortcut(
         } catch (t: Throwable) {
             Log.w(TAG, "openAppDetailsSettings: failed to launch settings: ${t.message}", t)
         }
+    }
+}
+
+/** Called when the user has let the launcher pin the shortcut; a refusal is not reported. */
+class ShortcutPinnedReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        Toast.makeText(context, intent.getStringExtra(Intent.EXTRA_TEXT), Toast.LENGTH_SHORT).show()
     }
 }
