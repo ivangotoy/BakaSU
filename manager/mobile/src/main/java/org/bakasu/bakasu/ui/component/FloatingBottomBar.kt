@@ -158,6 +158,11 @@ internal fun FloatingNavigationBar(
         }
     }
 
+    // back can choose another page before the tapped one is reached
+    LaunchedEffect(selectedIndex) {
+        if (dragTarget != null) dragTarget = selectedIndex
+    }
+
     val position = {
         (if (dragActive) dragAnimatable.value else pagerState.currentPage + pagerState.currentPageOffsetFraction)
             .coerceIn(0f, items.lastIndex.toFloat())
