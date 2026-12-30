@@ -24,6 +24,7 @@
 #include "dynamic_manager.h"
 #include "klog.h" // IWYU pragma: keep
 #include "manager/manager_identity.h"
+#include "policy/uid_policy.h"
 #include "ksu.h"
 
 // Dynamic sign configuration
@@ -32,6 +33,9 @@ static struct dynamic_manager_config dynamic_manager = {
     .hash = "0000000000000000000000000000000000000000000000000000000000000000",
     .is_set = 0
 };
+
+// scans up to this number may have read the setting before its last change
+static int dynamic_manager_changed_scan;
 
 bool ksu_is_dynamic_manager_enabled(void)
 {
@@ -43,6 +47,14 @@ apk_sign_key_t ksu_get_dynamic_manager_sign(void)
     apk_sign_key_t sign_key = { .size = dynamic_manager.size, .sha256 = dynamic_manager.hash };
 
     return sign_key;
+}
+
+// May an app that this scan matched with the dynamic manager key become manager?
+// Caller holds ksu_uid_policy_mutex.
+bool ksu_dynamic_manager_valid_for_scan(int scan)
+{
+    lockdep_assert_held(&ksu_uid_policy_mutex);
+    return dynamic_manager.is_set && scan > dynamic_manager_changed_scan;
 }
 
 int ksu_handle_dynamic_manager(struct ksu_dynamic_manager_cmd *cmd)
@@ -72,10 +84,7 @@ int ksu_handle_dynamic_manager(struct ksu_dynamic_manager_cmd *cmd)
             }
         }
 
-        if (dynamic_manager.is_set) {
-            ksu_unregister_manager_by_signature_index(KSU_SIGNATURE_INDEX_DYNAMIC_MANAGER);
-        }
-
+        mutex_lock(&ksu_uid_policy_mutex);
         dynamic_manager.size = cmd->size;
         // userspace always put an char[64] to our
         // we just use memcpy to copy memory, and flag [64] to \0 by ourselves
@@ -83,6 +92,11 @@ int ksu_handle_dynamic_manager(struct ksu_dynamic_manager_cmd *cmd)
         dynamic_manager.hash[64] = '\0';
 
         dynamic_manager.is_set = 1;
+        dynamic_manager_changed_scan = ksu_next_scan();
+        mutex_unlock(&ksu_uid_policy_mutex);
+
+        // from here on no running scan registers an app of the old key
+        ksu_unregister_manager_by_signature_index(KSU_SIGNATURE_INDEX_DYNAMIC_MANAGER);
 
         if (cmd->operation == DYNAMIC_MANAGER_OP_SET_SYNCHRONOUS)
             track_throne(TRACK_THRONE_FORCE_SYNCHRONOUS);
@@ -103,7 +117,10 @@ int ksu_handle_dynamic_manager(struct ksu_dynamic_manager_cmd *cmd)
         }
         break;
     case DYNAMIC_MANAGER_OP_WIPE:
+        mutex_lock(&ksu_uid_policy_mutex);
         dynamic_manager.is_set = 0;
+        dynamic_manager_changed_scan = ksu_next_scan();
+        mutex_unlock(&ksu_uid_policy_mutex);
         ret = 0;
         ksu_unregister_manager_by_signature_index(KSU_SIGNATURE_INDEX_DYNAMIC_MANAGER);
         pr_info("dynamic manager kernel settings reseted");
