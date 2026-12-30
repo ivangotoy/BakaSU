@@ -28,8 +28,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.bakasu.bakasu.R
 import org.bakasu.bakasu.domain.model.SusKstatItem
-import org.bakasu.bakasu.domain.model.SusKstatStatically
 import org.bakasu.bakasu.domain.model.SusKstatType
+import org.bakasu.bakasu.domain.model.isStaticKstatValue
+import org.bakasu.bakasu.domain.model.parseStaticKstat
 import org.bakasu.bakasu.ui.component.settings.SettingsBaseWidget
 import org.bakasu.bakasu.ui.component.settings.SettingsJumpPageWidget
 import org.bakasu.bakasu.ui.component.settings.SettingsTextFieldWidget
@@ -122,6 +123,7 @@ fun SusKstatTab(
     val noEntriesMsg = stringResource(R.string.susfs_entry_no_entries)
     val noEntriesHint = stringResource(R.string.susfs_entry_no_entries_hint)
     val operationFailedMsg = stringResource(R.string.susfs_operation_failed)
+    val invalidValueMsg = stringResource(R.string.script_param_invalid)
     val defaultValueLabel = stringResource(R.string.susfs_value_default)
     val susfsEntryImportSuccess = stringResource(R.string.susfs_entry_import_success)
 
@@ -190,25 +192,31 @@ fun SusKstatTab(
         onConfirm = {
             val paths = manualPath.text.toString().toImportedEntryLines()
             if (paths.isEmpty()) return@ManualAddDialog
+            // The form can be closed or changed while the entries are being added.
             val type = when (selectedSubtype) {
                 subtypeFullClone -> SusKstatOperation.FullClone
                 subtypeStatically -> SusKstatOperation.Statically
                 else -> SusKstatOperation.Normal
             }
-            val staticValues = SusKstatStatically(
-                statIno.text.toString().trim().toLongOrNull(),
-                statDev.text.toString().trim().toLongOrNull(),
-                statNlink.text.toString().trim().toLongOrNull(),
-                statSize.text.toString().trim().toLongOrNull(),
-                statAtime.text.toString().trim().toLongOrNull(),
-                statAtimeNsec.text.toString().trim().toLongOrNull(),
-                statMtime.text.toString().trim().toLongOrNull(),
-                statMtimeNsec.text.toString().trim().toLongOrNull(),
-                statCtime.text.toString().trim().toLongOrNull(),
-                statCtimeNsec.text.toString().trim().toLongOrNull(),
-                statBlocks.text.toString().trim().toLongOrNull(),
-                statBlksize.text.toString().trim().toLongOrNull(),
-            )
+            val staticValues = listOf(
+                statIno,
+                statDev,
+                statNlink,
+                statSize,
+                statAtime,
+                statAtimeNsec,
+                statMtime,
+                statMtimeNsec,
+                statCtime,
+                statCtimeNsec,
+                statBlocks,
+                statBlksize,
+            ).map { it.text.toString() }
+            if (type == SusKstatOperation.Statically && !staticValues.all(::isStaticKstatValue)) {
+                scope.launch { snackbarHost.showReplacingSnackbar(invalidValueMsg) }
+                return@ManualAddDialog
+            }
+            val values = parseStaticKstat(staticValues)
             configHelper.importScope.launch {
                 isLoading = true
                 var snackbarMessage: String? = null
@@ -219,7 +227,7 @@ fun SusKstatTab(
                         SuSFSUiAction.AddSusKstat(
                             path = path,
                             type = type,
-                            values = staticValues,
+                            values = values,
                             reply = reply,
                         )
                     }
@@ -289,10 +297,14 @@ fun SusKstatTab(
                 "blocks" to statBlocks,
                 "blksize" to statBlksize,
             ).forEachIndexed { index, (label, state) ->
-                item(key = "susfs_kstat_static_$index") {
+                item(
+                    key = "susfs_kstat_static_$index",
+                    visible = selectedSubtype == subtypeStatically,
+                ) {
                     SettingsTextFieldWidget(
                         state = state,
                         title = label,
+                        error = if (isStaticKstatValue(state.text.toString())) "" else invalidValueMsg,
                         useLabelAsPlaceholder = true,
                         enabled = !isLoading,
                         lineLimits = TextFieldLineLimits.SingleLine,

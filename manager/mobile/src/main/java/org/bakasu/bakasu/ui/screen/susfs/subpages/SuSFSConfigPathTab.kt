@@ -140,6 +140,7 @@ fun SusPathTab(
         onConfirm = {
             val paths = manualPath.text.toString().toImportedEntryLines()
             if (paths.isEmpty()) return@ManualAddDialog
+            // The type can be changed while the entries are being added.
             val loop = selectedSubtype == subtypeLoop
             configHelper.importScope.launch {
                 isLoading = true
