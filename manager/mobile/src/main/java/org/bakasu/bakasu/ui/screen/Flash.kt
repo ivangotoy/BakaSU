@@ -67,6 +67,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.parcelize.Parcelize
@@ -74,7 +75,6 @@ import org.bakasu.bakasu.R
 import org.bakasu.bakasu.domain.model.FlashOperation
 import org.bakasu.bakasu.domain.model.FlashOperationUpdate
 import org.bakasu.bakasu.domain.model.LkmSelection
-import org.bakasu.bakasu.domain.model.MetaModuleStatus
 import org.bakasu.bakasu.domain.usecase.CheckFlashModuleMountUseCase
 import org.bakasu.bakasu.domain.usecase.ExecuteFlashOperationUseCase
 import org.bakasu.bakasu.domain.usecase.ExtractModuleNameUseCase
@@ -90,8 +90,10 @@ import org.bakasu.bakasu.ui.theme.ThemeConfig
 import org.bakasu.bakasu.ui.theme.blurEffect
 import org.bakasu.bakasu.ui.theme.renderBackgroundBlur
 import org.bakasu.bakasu.ui.util.LocalSnackbarHost
+import org.bakasu.bakasu.ui.util.showReplacingSnackbar
 import org.bakasu.bakasu.ui.viewmodel.FlashState
 import org.bakasu.bakasu.ui.viewmodel.FlashUiAction
+import org.bakasu.bakasu.ui.viewmodel.FlashUiEvent
 import org.bakasu.bakasu.ui.viewmodel.FlashViewModel
 import org.bakasu.bakasu.ui.viewmodel.FlashingStatus
 import org.bakasu.bakasu.ui.viewmodel.ModuleInstallStatus
@@ -130,7 +132,6 @@ fun FlashScreen(flashIt: FlashIt) {
     val navigator = LocalNavigator.current
     var text by rememberSaveable { mutableStateOf("") }
     var tempText: String
-    val logContent = remember { StringBuilder() }
     var showFloatAction by rememberSaveable { mutableStateOf(false) }
     var shouldWarningUserMetaModule by rememberSaveable { mutableStateOf(false) }
     // 添加状态跟踪是否已经完成刷写
@@ -149,15 +150,15 @@ fun FlashScreen(flashIt: FlashIt) {
         TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val viewModel: ModuleViewModel = koinViewModel()
     val flashViewModel: FlashViewModel = koinViewModel()
-    val moduleUiState by viewModel.state.collectAsStateWithLifecycle()
     val flashUiState by flashViewModel.state.collectAsStateWithLifecycle()
-    val hasMetaModule = moduleUiState.metaModuleStatus == MetaModuleStatus.ACTIVE
+    val logContent = flashViewModel.log
     val isLateLoadMode = koinInject<IsLateLoadModeUseCase>()
 
     val errorCodeString = stringResource(R.string.error_code)
     val checkLogString = stringResource(R.string.check_log)
     val logSavedString = stringResource(R.string.log_saved)
     val installingModuleString = stringResource(R.string.installing_module)
+    val rebootFailedString = stringResource(R.string.failed_reboot)
 
     val alertDialog = rememberCustomDialog { dismiss: () -> Unit ->
         val uriHandler = LocalUriHandler.current
@@ -202,6 +203,14 @@ fun FlashScreen(flashIt: FlashIt) {
 
     LaunchedEffect(Unit) {
         finishedStatus?.let { flashViewModel.dispatch(FlashUiAction.SetStatus(it)) }
+    }
+
+    LaunchedEffect(flashViewModel) {
+        flashViewModel.events.collectLatest { event ->
+            if (event is FlashUiEvent.Error) {
+                snackBarHost.showReplacingSnackbar(event.message.ifBlank { rebootFailedString })
+            }
+        }
     }
 
     // 重置状态 (first composition of this entry only: a recreated screen keeps its restored state)
@@ -276,7 +285,7 @@ fun FlashScreen(flashIt: FlashIt) {
                 }
                 hasUpdateCompleted = true
 
-                if (!hasMetaModule && code == 0) {
+                if (code == 0) {
                     // 如果没安装 MetaModule，且此模块需要挂载，并且当前模块安装成功，警告用户
                     scope.launch {
                         if (!checkFlashModuleMount(flashIt.uri)) return@launch
@@ -375,7 +384,7 @@ fun FlashScreen(flashIt: FlashIt) {
                 }
 
                 hasFlashCompleted = true
-                if (!hasMetaModule && code == 0) {
+                if (code == 0) {
                     // 没有 MetaModule，且安装成功，检查此模块是否有自动挂载
                     scope.launch {
                         val mountUri = when (flashIt) {
