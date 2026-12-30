@@ -12,6 +12,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.collectLatest
 import org.bakasu.bakasu.R
 import org.bakasu.bakasu.ui.component.ModuleActionOutput
+import org.bakasu.bakasu.ui.component.OperationCompletionCard
 import org.bakasu.bakasu.ui.navigation.LocalNavigator
 import org.bakasu.bakasu.ui.util.LocalSnackbarHost
 import org.bakasu.bakasu.ui.util.showReplacingSnackbar
@@ -58,11 +59,25 @@ fun ExecuteModuleActionScreen(moduleId: String, fromShortcut: Boolean) {
         }
     }
 
+    if (fromShortcut) {
+        LaunchedEffect(viewModel) {
+            navigator.observeResult<String>("module_action").collect { id ->
+                navigator.clearResult("module_action")
+                if (id == moduleId) viewModel.dispatch(ExecuteModuleActionUiAction.Execute)
+            }
+        }
+    }
+
     ModuleActionOutput(
         output = moduleActionState.output,
         running = moduleActionState.running,
         title = stringResource(R.string.action),
         onBack = { navigator.pop() },
         onSave = { viewModel.dispatch(ExecuteModuleActionUiAction.SaveLog) },
+        completionContent = {
+            if (moduleActionState.interrupted) {
+                OperationCompletionCard(stringResource(R.string.horizon_unknown_error), failed = true)
+            }
+        },
     )
 }
