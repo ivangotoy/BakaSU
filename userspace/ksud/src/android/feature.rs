@@ -15,6 +15,8 @@ use crate::{
 };
 
 const FEATURE_CONFIG_PATH: &str = concatcp!(defs::WORKING_DIR, ".feature_config");
+/// Holds the boot id of a start that skipped the saved values
+const FEATURES_SKIPPED_PATH: &str = concatcp!(defs::WORKING_DIR, ".features_skipped");
 #[allow(clippy::unreadable_literal)]
 const FEATURE_MAGIC: u32 = 0x7f4b5355;
 const FEATURE_VERSION: u32 = 1;
@@ -39,6 +41,30 @@ fn set_kernel_feature(feature_id: FeatureId, value: u64) -> Result<()> {
 
 fn is_forced(id: u32) -> bool {
     ksucalls::get_feature(id).is_ok_and(|state| state.forced)
+}
+
+/// This start does not load the saved values (safe mode), the kernel keeps its defaults
+pub fn mark_skipped() {
+    let result = utils::ensure_dir_exists(defs::WORKING_DIR)
+        .and_then(|()| utils::read_boot_id())
+        .and_then(|id| std::fs::write(FEATURES_SKIPPED_PATH, id).map_err(Into::into));
+    if let Err(err) = result {
+        log::warn!("failed to note the skipped features: {err:#}");
+    }
+}
+
+/// The safe mode properties do not tell: Android's own safe mode is found after post-fs-data
+fn is_skipped() -> bool {
+    std::fs::read_to_string(FEATURES_SKIPPED_PATH)
+        .is_ok_and(|marked| utils::read_boot_id().map_or(true, |id| id == marked))
+}
+
+fn clear_skipped() {
+    if let Err(err) = std::fs::remove_file(FEATURES_SKIPPED_PATH)
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!("failed to remove {FEATURES_SKIPPED_PATH}: {err}");
+    }
 }
 
 pub fn load_binary_config() -> Result<HashMap<u32, u64>> {
@@ -363,16 +389,16 @@ pub fn load_config_and_apply() -> Result<()> {
     if !refused.is_empty() {
         bail!("Failed to set feature(s): {}", refused.join(", "));
     }
+    clear_skipped();
     println!("Feature configuration loaded and applied");
     Ok(())
 }
 
 pub fn save_config(only: Option<&str>) -> Result<()> {
     let only = only.map(parse_feature_id).transpose()?;
-    // Safe mode skips init_features: the kernel holds its defaults instead of the saved values
-    if only.is_none() && utils::is_safe_mode() {
+    if only.is_none() && is_skipped() {
         bail!(
-            "Safe mode: saving all features would replace the saved values by the defaults. Save a changed one by its name: ksud feature save <id>"
+            "Started in safe mode: saving all features would replace the saved values by the defaults. Save a changed one by its name: ksud feature save <id>"
         );
     }
     // Keep persisted values of forced features, they are in effect again once
@@ -459,6 +485,7 @@ pub fn init_features() -> Result<()> {
     log::info!("Initializing features from config...");
 
     let features = load_binary_config()?;
+    clear_skipped();
     // ids managed by active modules are not applied, but keep their saved values
     let mut to_apply = features.clone();
 

@@ -513,7 +513,7 @@ enum Feature {
 
     /// Save current kernel feature states to file
     Save {
-        /// Feature ID or name, all features if not given (needed in safe mode)
+        /// Feature ID or name, all features if not given (needed after a start in safe mode)
         id: Option<String>,
     },
 }

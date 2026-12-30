@@ -228,6 +228,12 @@ pub fn getprop(name: &str) -> Option<String> {
     value
 }
 
+pub fn read_boot_id() -> Result<String> {
+    let boot_id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .context("failed to read /proc/sys/kernel/random/boot_id")?;
+    Ok(boot_id.trim().to_string())
+}
+
 pub fn is_safe_mode() -> bool {
     let safemode = getprop("persist.sys.safemode")
         .as_ref()

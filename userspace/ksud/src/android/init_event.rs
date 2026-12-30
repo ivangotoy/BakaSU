@@ -70,6 +70,7 @@ pub fn on_post_fs_data() -> Result<()> {
         // we should still ensure module directory exists in safe mode
         // because we may need to operate the module dir in safe mode
         warn!("safe mode, skip common post-fs-data.d scripts");
+        feature::mark_skipped();
     } else {
         // Then exec common post-fs-data scripts
         if let Err(e) = crate::android::module::exec_common_scripts("post-fs-data.d", wait) {
@@ -129,6 +130,7 @@ pub fn on_post_fs_data() -> Result<()> {
     // load feature config
     if is_safe_mode() {
         warn!("safe mode, skip load feature config");
+        feature::mark_skipped();
     } else if let Err(e) = crate::android::feature::init_features() {
         warn!("init features failed: {e}");
     }
