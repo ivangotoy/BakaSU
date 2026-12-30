@@ -330,8 +330,9 @@ pub fn install(libadbroot: Option<PathBuf>, data_path: Option<PathBuf>) -> Resul
 
     if let Some(libadbroot) = libadbroot {
         ensure_dir_exists(defs::LIBRARY_DIR)?;
-        let _ = std::fs::remove_file(defs::LIBADBROOT_PATH);
-        std::fs::copy(libadbroot, defs::LIBADBROOT_PATH)
+        std::fs::read(libadbroot)
+            .map_err(Into::into)
+            .and_then(|lib| replace_binary(Path::new(defs::LIBADBROOT_PATH), &lib, None))
             .with_context(|| format!("Failed to install {}", defs::LIBADBROOT_PATH))?;
     }
 

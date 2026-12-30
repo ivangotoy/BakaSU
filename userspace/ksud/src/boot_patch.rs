@@ -518,8 +518,14 @@ pub fn parse_kmi(buffer: &[u8]) -> Result<String> {
 
 fn parse_kmi_from_kernel(kernel: &PathBuf) -> Result<String> {
     let data = std::fs::read(kernel).context("Failed to read kernel file")?;
-
-    parse_kmi(&data)
+    // android-bootimg panics when it is asked to unpack LZO
+    ensure!(!data.starts_with(b"\x89LZO"), "LZO kernel is not supported");
+    // it unpacks a file (Image.gz, Image.lz4) only when it is read as a ramdisk
+    let file = BootImage::parse_raw_ramdisk(&data)?;
+    let block = file.get_blocks().get_ramdisk().context("empty kernel")?;
+    let mut output = Vec::<u8>::new();
+    block.dump(&mut output, false)?;
+    parse_kmi(&output)
 }
 
 fn parse_kmi_from_boot(image: &PathBuf) -> Result<String> {
@@ -1830,6 +1836,31 @@ mod tests {
             assert_eq!(
                 module_wanted(&["-b", image, "--kmi", "android14-6.1"]),
                 "Failed to load none/android14-6.1_kernelsu.ko"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(not(target_os = "android"))]
+    fn patch_takes_the_kmi_of_a_packed_new_kernel() {
+        let banner = |release: &str| format!("\0{release} SMP preempt aarch64\0").into_bytes();
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+        let mut data = android_header(2);
+        let old = banner("6.1.99-android14-11-gabc");
+        data[8..12].copy_from_slice(&(old.len() as u32).to_le_bytes());
+        data.extend(old);
+        data.resize(2 * PAGE, 0);
+        std::fs::write(file("boot.img"), data).unwrap();
+
+        let new = banner("6.6.50-android15-8-gabcdef012345");
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut gzip, &new).unwrap();
+        for (name, kernel) in [("Image", new), ("Image.gz", gzip.finish().unwrap())] {
+            std::fs::write(file(name), kernel).unwrap();
+            assert_eq!(
+                module_wanted(&["-b", &file("boot.img"), "--kernel", &file(name)]),
+                "Failed to load none/android15-6.6_kernelsu.ko"
             );
         }
     }
