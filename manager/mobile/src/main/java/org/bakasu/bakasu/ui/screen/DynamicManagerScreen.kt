@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -252,7 +253,21 @@ fun DynamicManagerScreen() {
                                         .heightIn(min = 112.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    LoadingIndicator()
+                                    if (uiState.config == null && !uiState.loadFailed) {
+                                        LoadingIndicator()
+                                    } else {
+                                        Text(
+                                            text = stringResource(
+                                                when {
+                                                    uiState.config != null && uiState.search.isNotBlank() -> R.string.search_no_any_match
+                                                    uiState.loadFailed -> R.string.superuser_packages_load_failed
+                                                    else -> R.string.no_apps_found
+                                                },
+                                            ),
+                                            modifier = Modifier.padding(horizontal = 16.dp),
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -301,10 +316,10 @@ private fun DynamicManagerStatusSection(
     onManualConfig: () -> Unit,
     onClearConfig: () -> Unit,
 ) {
-    val currentStatus = if (config?.isValid == true) {
-        stringResource(R.string.dynamic_manager_enabled_summary, config.size.toString())
-    } else {
-        stringResource(R.string.dynamic_manager_disabled)
+    val currentStatus = when {
+        config == null -> stringResource(R.string.unknown)
+        config.isValid -> stringResource(R.string.dynamic_manager_enabled_summary, config.size.toString())
+        else -> stringResource(R.string.dynamic_manager_disabled)
     }
 
     SegmentedColumn(

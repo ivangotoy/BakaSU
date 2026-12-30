@@ -27,6 +27,7 @@ data class DynamicManagerApp(
 ) : java.io.Serializable
 
 data class DynamicManagerState(
+    // null: not read yet; an empty config: none is set
     val config: DynamicManagerConfig? = null,
     val apps: List<DynamicManagerApp> = emptyList(),
     val isLoading: Boolean = true,

@@ -339,7 +339,7 @@ private fun LKMInstallPage(
         }
     }
 
-    val onLkmInstall = {
+    val onLkmInstall = { kmi: String? ->
         lkmInstallMethod?.let { method ->
             when (method) {
                 is InstallMethod.SelectFile,
@@ -354,7 +354,7 @@ private fun LKMInstallPage(
                                 null
                             },
                             lkmUri = (lkmSelection as? LkmSelection.LkmUri)?.uri,
-                            kmi = (lkmSelection as? LkmSelection.KmiString)?.value,
+                            kmi = kmi,
                             ota = method is InstallMethod.DirectInstallToInactiveSlot,
                             partition = availablePartitions.getOrNull(partitionSelectionIndex),
                             allowShell = allowShell,
@@ -371,17 +371,14 @@ private fun LKMInstallPage(
     }
 
     val selectKmiDialog = rememberSelectKmiDialog(supportedKmis) { kmi ->
-        kmi?.let {
-            lkmSelection = LkmSelection.KmiString(it)
-            onLkmInstall()
-        }
+        kmi?.let(onLkmInstall)
     }
 
     val onClickNext = {
         if (isGKI && lkmSelection == LkmSelection.KmiNone && currentKmi.isBlank()) {
             selectKmiDialog.show()
         } else {
-            onLkmInstall()
+            onLkmInstall(null)
         }
     }
 
