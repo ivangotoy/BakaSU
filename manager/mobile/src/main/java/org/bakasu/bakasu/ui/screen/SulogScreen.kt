@@ -1,5 +1,6 @@
 package org.bakasu.bakasu.ui.screen
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -89,6 +91,7 @@ import org.bakasu.bakasu.ui.viewmodel.SulogActions
 import org.bakasu.bakasu.ui.viewmodel.SulogFileSelector
 import org.bakasu.bakasu.ui.viewmodel.SulogScreenState
 import org.bakasu.bakasu.ui.viewmodel.SulogUiAction
+import org.bakasu.bakasu.ui.viewmodel.SulogUiEvent
 import org.bakasu.bakasu.ui.viewmodel.SulogViewModel
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
@@ -99,6 +102,17 @@ fun SulogScreen() {
     val navigator = LocalNavigator.current
     val viewModel = koinViewModel<SulogViewModel>()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    val operationFailed = stringResource(R.string.operation_failed)
+
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { event ->
+            if (event is SulogUiEvent.Error) {
+                Toast.makeText(context, operationFailed, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     ActivityResumeEffect {
         viewModel.dispatch(SulogUiAction.RefreshLatest)

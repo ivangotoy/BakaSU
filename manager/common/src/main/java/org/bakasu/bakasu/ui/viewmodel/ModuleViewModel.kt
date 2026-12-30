@@ -244,16 +244,18 @@ class ModuleViewModel(
     private suspend fun refreshNow(manual: Boolean) {
         // a mark set from here on may be newer than the list that is read
         val marks = controls.value.refreshMarks
-        refreshInstalledModules(manual, isModuleUpdateCheckEnabled())
+        refreshInstalledModules(manual, isModuleUpdateCheckEnabled()) {
+            controls.update {
+                it.copy(
+                    // an older refresh can end last: it does not set the mark again
+                    isNeedRefresh = it.isNeedRefresh && it.refreshMarks != marks,
+                    sortEnabledSnapshot = currentEnabledSnapshot(),
+                    loadError = null,
+                )
+            }
+            mutableEvents.tryEmit(ModuleUiEvent.RefreshCompleted)
+        }
             .onSuccess { needsLocalNetworkPermission ->
-                controls.update {
-                    it.copy(
-                        isNeedRefresh = it.refreshMarks != marks,
-                        sortEnabledSnapshot = currentEnabledSnapshot(),
-                        loadError = null,
-                    )
-                }
-                mutableEvents.tryEmit(ModuleUiEvent.RefreshCompleted)
                 if (needsLocalNetworkPermission) mutableEvents.emit(ModuleUiEvent.LocalNetworkPermissionRequired)
             }
             .onFailure { error ->
