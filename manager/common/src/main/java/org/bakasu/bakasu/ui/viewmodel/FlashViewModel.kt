@@ -93,6 +93,12 @@ class FlashViewModel(
 
     private val mutableEvents = MutableSharedFlow<FlashUiEvent>(extraBufferCapacity = 1)
     val events: SharedFlow<FlashUiEvent> = mutableEvents.asSharedFlow()
+
+    // text of "save log" on the phone: outlives a recreation, and may be too long for the saved state
+    val log = StringBuilder()
+
+    // where the current module of a batch starts in [log]
+    var runLogStart = 0
     private var operationJob: Job? = null
 
     fun dispatch(action: FlashUiAction) {

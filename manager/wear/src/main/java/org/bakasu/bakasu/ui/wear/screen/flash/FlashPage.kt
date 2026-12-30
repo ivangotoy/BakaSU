@@ -23,11 +23,13 @@ import org.bakasu.bakasu.domain.usecase.IsLateLoadModeUseCase
 import org.bakasu.bakasu.domain.usecase.IsModuleUriAccessibleUseCase
 import org.bakasu.bakasu.domain.usecase.TakeModuleUriPermissionUseCase
 import org.bakasu.bakasu.ui.viewmodel.FlashUiAction
+import org.bakasu.bakasu.ui.viewmodel.FlashUiEvent
 import org.bakasu.bakasu.ui.viewmodel.FlashUiState
 import org.bakasu.bakasu.ui.viewmodel.FlashViewModel
 import org.bakasu.bakasu.ui.wear.Route
 import org.bakasu.bakasu.ui.wear.component.ActionButton
 import org.bakasu.bakasu.ui.wear.component.Chip
+import org.bakasu.bakasu.ui.wear.component.FeedbackEffect
 import org.bakasu.bakasu.ui.wear.component.FlashStatus
 import org.bakasu.bakasu.ui.wear.component.LogPage
 import org.bakasu.bakasu.ui.wear.component.PageHeader
@@ -59,6 +61,7 @@ fun FlashPage(operation: FlashOperation, onBack: () -> Unit, onInstalled: () -> 
     val state by viewModel.state.collectAsStateWithLifecycle()
     var fileError by rememberSaveable { mutableStateOf(false) }
     var started by rememberSaveable { mutableStateOf(false) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         if (started) return@LaunchedEffect
@@ -75,7 +78,11 @@ fun FlashPage(operation: FlashOperation, onBack: () -> Unit, onInstalled: () -> 
             fileError = true
         }
     }
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { event -> if (event is FlashUiEvent.Error) error = event.message }
+    }
     LaunchedEffect(state.exitCode) { if (state.exitCode == 0) onInstalled() }
+    FeedbackEffect(error?.ifBlank { stringResource(R.string.failed_reboot) }) { error = null }
 
     FlashPage(operation, state, fileError, onBack) {
         viewModel.dispatch(FlashUiAction.Reboot(allowSoftReboot = operation is FlashOperation.Module))
