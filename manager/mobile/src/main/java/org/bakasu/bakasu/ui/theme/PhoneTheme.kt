@@ -2,6 +2,7 @@ package org.bakasu.bakasu.ui.theme
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.util.Log
@@ -273,6 +274,11 @@ class BackgroundManager(
                     outputStream.flush()
                 }
             }
+
+            // a crop app can report success and leave an empty or damaged file
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.path, bounds)
+            check(bounds.outWidth > 0 && bounds.outHeight > 0) { "not a readable image" }
 
             Uri.fromFile(file)
         } catch (e: Exception) {

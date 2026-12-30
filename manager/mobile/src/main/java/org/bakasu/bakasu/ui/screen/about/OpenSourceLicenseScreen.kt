@@ -147,9 +147,9 @@ fun OpenSourceLicenseScreen() {
                     }
                 },
                 dismissButton = {
-                    library.website.let { url ->
+                    library.website?.let { url ->
                         OutlinedButton(onClick = {
-                            uriHandler.openUri(url!!)
+                            uriHandler.openUri(url)
                         }) {
                             Text(stringResource(R.string.visit_home_page))
                         }

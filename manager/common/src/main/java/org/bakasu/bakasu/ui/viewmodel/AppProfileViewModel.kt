@@ -34,6 +34,8 @@ data class AppProfileUiState(
     val defaultUmountModules: Boolean = true,
     val isLoading: Boolean = true,
     val sepolicyValid: Boolean = true,
+    // Tells the page of a refusal that came before it had shown the change.
+    val refusedSaves: Int = 0,
 )
 
 sealed interface AppProfileUiAction {
@@ -114,6 +116,7 @@ class AppProfileViewModel(
                         profile = activeProfile,
                         defaultUmountModules = defaultUmountModules,
                         isLoading = false,
+                        refusedSaves = mutableState.value.refusedSaves,
                     )
                 }.onFailure { error ->
                     mutableState.update { it.copy(isLoading = false) }
@@ -190,6 +193,8 @@ class AppProfileViewModel(
 
     private fun rollbackIfLast() {
         pendingSaves--
-        if (pendingSaves == 0) mutableState.update { it.copy(profile = activeProfile) }
+        if (pendingSaves == 0) {
+            mutableState.update { it.copy(profile = activeProfile, refusedSaves = it.refusedSaves + 1) }
+        }
     }
 }
