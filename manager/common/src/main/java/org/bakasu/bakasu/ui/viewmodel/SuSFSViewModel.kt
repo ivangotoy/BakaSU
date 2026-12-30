@@ -154,9 +154,9 @@ class SuSFSViewModel(
 
     /** Adds all [items], returns how many were added. [pageScope] is the scope of the page that asks. */
     suspend fun <T> importAll(pageScope: CoroutineScope, items: List<T>, add: suspend (T) -> Boolean): Int {
-        // a single add waits for nothing
+        // a single add waits for no import, only for a restore asked for before it: that would delete it
         val isImport = items.size > 1
-        if (isImport) replaceMutex.withLock { runningImports.update { it + 1 } }
+        replaceMutex.withLock { if (isImport) runningImports.update { it + 1 } }
         val added = try {
             items.count { add(it) }
         } finally {
