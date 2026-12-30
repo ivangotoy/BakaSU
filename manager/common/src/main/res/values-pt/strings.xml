@@ -159,7 +159,7 @@
     <string name="slot_a">Slot B</string>
     <string name="slot_b">Slot B</string>
     <string name="horizon_copy_failed">Falha ao copiar</string>
-    <string name="horizon_unknown_error">Você parece estar convertendo de um formato com degradação para um sem perdas. Esteja ciente que a perda de qualidade não pode ser desfeita, então este processo não melhorará a qualidade do áudio e provavelmente aumentará o tamanho do arquivo. Continuar assim mesmo?</string>
+    <string name="horizon_unknown_error">Erro desconhecido</string>
     <string name="kernel_flash_running">Já há um kernel sendo flasheado. Aguarde a conclusão.</string>
     <string name="flash_failed_message">Flash falhou</string>
     <string name="Lkm_install_methods">LKM reparo/instalação</string>
@@ -171,7 +171,7 @@
     <string name="appearance_settings">Personaliza a barra de ferramentas.</string>
     <string name="back">Retorno</string>
     <string name="background_set_success">Fundo definido com sucesso</string>
-    <string name="background_removed">Remover</string>
+    <string name="background_removed">Planos de fundo personalizados removidos</string>
     <string name="icon_switch_title">Ícone alternativo</string>
     <string name="icon_switch_summary">Alterar o ícone do launcher para o ícone do KernelSU.</string>
     <string name="icon_switched">Ícone alterado</string>
