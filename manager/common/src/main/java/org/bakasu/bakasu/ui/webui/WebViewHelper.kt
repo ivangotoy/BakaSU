@@ -214,7 +214,10 @@ private class ModuleWebViewClient(
             }
         }
         // a form sent with POST never reaches shouldOverrideUrlLoading: the page itself comes from the module or not at all
-        return webViewAssetLoader.shouldInterceptRequest(url) ?: if (request.isForMainFrame || restrictToModule && !url.isModuleOrigin()) {
+        return webViewAssetLoader.shouldInterceptRequest(url)?.apply {
+            // every frame has the ksu interface, and requests for web pages in frames look like any other: the WebView itself keeps them out
+            responseHeaders = mapOf("Content-Security-Policy" to "frame-src 'self' blob: data:; object-src 'self' blob: data:")
+        } ?: if (request.isForMainFrame || restrictToModule && !url.isModuleOrigin()) {
             WebResourceResponse("text/plain", null, 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         } else {
             null
@@ -223,7 +226,7 @@ private class ModuleWebViewClient(
 
     // The ksu interface belongs to the module's own pages: top-level navigation stays on the WebUI
     // origin (its blob: documents included), any other web page opens in the external browser and
-    // file:, content:, intent: and other schemes are blocked. A local WebUI lets other sites load in frames.
+    // file:, content:, intent: and other schemes are blocked. Frames show pages of the module only.
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         if (request.url.isModuleOrigin() || isWebUiOrigin(request.url.toString())) return false
         if (request.url.scheme == "https" && request.url.host == INTERNAL_BLOB_DOWNLOAD_HOST) return false

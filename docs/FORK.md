@@ -150,6 +150,8 @@ Upstream's tags whose name has other characters than `A-Z a-z 0-9 . _ + -` are l
   as before; the kernel's registered dynamic manager counts too, which it does not upstream.
 - A module or script zip that the manager has downloaded is refused when the file in `Download` was
   changed since. Launch and Restart start one activity of the app and pass nothing else on.
+- A module's WebUI shows only pages of the module in frames, no other site and no server on
+  `127.0.0.1`: every frame could run root commands. Scripts, images and requests to other sites work.
 
 ## Tests of the pipeline
 
