@@ -181,9 +181,7 @@ fun ExecuteModulePage(moduleId: String, requests: ReceiveChannel<String>, onBack
         viewModel.events.collect { event ->
             when (event) {
                 is ExecuteModuleActionUiEvent.Completed -> Unit
-
                 is ExecuteModuleActionUiEvent.LogSaved -> result = saved
-
                 is ExecuteModuleActionUiEvent.Error -> result = failed
             }
         }
