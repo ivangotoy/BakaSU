@@ -56,9 +56,9 @@ import org.koin.compose.koinInject
 class ModuleInstaller(
     private val navigator: Navigator,
     private val confirming: MutableState<String?>,
+    private val pendingUpdate: MutableState<Pair<InstalledModule, ModuleUpdateVerification>?>,
     private val pick: () -> Unit,
 ) {
-    private var pendingUpdate: Pair<InstalledModule, ModuleUpdateVerification>? = null
     val pendingConfirmation: String? get() = confirming.value
 
     fun pickFile() = pick()
@@ -91,12 +91,13 @@ class ModuleInstaller(
     }
 
     fun update(module: InstalledModule, update: ModuleUpdateMetadata, verification: ModuleUpdateVerification, source: CatalogModule? = null) {
-        pendingUpdate = module to verification
         val registry = verification as? ModuleUpdateVerification.Registry
+        // without the release notes, which can be too long for the saved state
+        pendingUpdate.value = module to (registry?.copy(release = registry.release.copy(descriptionHTML = "")) ?: verification)
         navigator.open(
             Route.OnlineModuleDownload(
                 module.name,
-                "${module.name}-${update.version}.zip",
+                "${module.name.replace('/', '_')}-${update.version}.zip",
                 registry?.zipUrl ?: update.zipUrl,
                 size = registry?.expected?.size ?: 0L,
                 sha256 = registry?.expected?.sha256.orEmpty(),
@@ -118,8 +119,8 @@ class ModuleInstaller(
         if (navigator.top != route) return
         navigator.back()
         if (!route.update) return confirm(uri)
-        val update = pendingUpdate
-        pendingUpdate = null
+        val update = pendingUpdate.value
+        pendingUpdate.value = null
         if (update == null || update.first.id != route.moduleId || !canInstallUpdate(update.first, update.second)) {
             return onRejected()
         }
@@ -140,6 +141,7 @@ fun Route.OnlineModuleDownload.asset() = ModuleReleaseAsset(
 @Composable
 fun rememberModuleInstaller(navigator: Navigator, onPickFailed: () -> Unit): ModuleInstaller {
     val confirming = rememberSaveable { mutableStateOf<String?>(null) }
+    val pendingUpdate = rememberSaveable { mutableStateOf<Pair<InstalledModule, ModuleUpdateVerification>?>(null) }
     val takePermission = koinInject<TakeModuleUriPermissionUseCase>()
     val launcher = rememberDocumentLauncher(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -148,10 +150,11 @@ fun rememberModuleInstaller(navigator: Navigator, onPickFailed: () -> Unit): Mod
         }
     }
     val pickFailed by rememberUpdatedState(onPickFailed)
-    return remember(navigator, confirming, launcher) {
+    return remember(navigator, confirming, pendingUpdate, launcher) {
         ModuleInstaller(
             navigator,
             confirming,
+            pendingUpdate,
             { runCatching { launcher(arrayOf("application/zip", "application/octet-stream")) }.onFailure { pickFailed() } },
         )
     }

@@ -1,6 +1,6 @@
 package org.bakasu.bakasu.domain.model
 
-sealed interface ModuleUpdateVerification {
+sealed interface ModuleUpdateVerification : java.io.Serializable {
     data object Legacy : ModuleUpdateVerification
     data class Registry(
         val zipUrl: String,

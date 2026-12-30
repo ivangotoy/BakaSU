@@ -4,6 +4,7 @@ import androidx.annotation.IntRange
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,6 +27,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
@@ -110,12 +112,20 @@ fun KeyPointSlider(
 
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    val stopsScroll = down.isConsumed
                     isDragging = true
                     val width = size.width.toFloat()
-                    var latestValue = valueAt(down.position.x, width)
+                    // a tap counts when it is lifted: until then the gesture can still become a scroll of the page
+                    val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+                        ?: currentEvent.changes.firstOrNull { it.changedToUp() && !stopsScroll }
+                    if (start == null) {
+                        isDragging = false
+                        return@awaitEachGesture
+                    }
+                    var latestValue = valueAt(start.position.x, width)
                     currentOnValueChange(latestValue)
 
-                    horizontalDrag(down.id) { change: PointerInputChange ->
+                    horizontalDrag(start.id) { change: PointerInputChange ->
                         val next = valueAt(change.position.x, width)
                         if (next != latestValue) {
                             latestValue = next

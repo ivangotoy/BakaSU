@@ -1,6 +1,8 @@
 package org.bakasu.bakasu.ui.wear.screen.flash
 
+import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.widget.Toast.LENGTH_SHORT
 import android.widget.Toast.makeText
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,6 +52,7 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.transformedHeight
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import org.bakasu.bakasu.R
 import org.bakasu.bakasu.domain.model.InstallEnvironment
 import org.bakasu.bakasu.ui.component.rememberCustomDialog
@@ -158,7 +161,7 @@ fun LkmInstallPage(onBack: () -> Unit, onOpen: (Route) -> Unit) {
     }
     val selectLkm = rememberDocumentLauncher(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            val accepted = uri.fileName().endsWith(".ko", ignoreCase = true)
+            val accepted = isKoFile(context, uri)
             lkmUri = uri.toString().takeIf { accepted }
             lkmRejected = !accepted
             if (!accepted) {
@@ -343,6 +346,15 @@ private fun defaultPartition(environment: InstallEnvironment): String? = environ
 
 private fun Uri.fileName(): String = lastPathSegment?.substringAfterLast('/') ?: toString()
 
+private fun isKoFile(context: Context, uri: Uri): Boolean {
+    if (uri.fileName().endsWith(".ko", ignoreCase = true)) return true
+    return runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            cursor.moveToFirst() && cursor.getString(0)?.endsWith(".ko", ignoreCase = true) == true
+        }
+    }.getOrNull() == true
+}
+
 @Composable
 fun JailbreakFlashWarningDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
     val dialog = rememberCustomDialog { dismiss ->
@@ -485,11 +497,16 @@ fun KernelFlashPage(uri: String, slot: String?, skipKsud: Boolean, onBack: () ->
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     val navigator = rememberNavigator(onExit = onBack, initialRoute = Route.OperationStatus)
     var started by rememberSaveable { mutableStateOf(false) }
+    // a success is kept across process death; the session may still hold the flash before this one
+    var completed by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        if (!started) {
-            started = true
-            viewModel.dispatch(KernelFlashUiAction.Start(uri, slot, skipKsud))
-        }
+        if (completed) return@LaunchedEffect
+        val reattach = started
+        started = true
+        viewModel.dispatch(KernelFlashUiAction.Start(uri, slot, skipKsud, reattach))
+        if (!reattach) viewModel.state.first { !it.flash.isCompleted }
+        viewModel.state.first { it.requestUri == uri && it.selectedSlot == slot && it.flash.isCompleted }
+        completed = true
     }
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event -> if (event is KernelFlashUiEvent.Error) error = event.message }
@@ -501,6 +518,7 @@ fun KernelFlashPage(uri: String, slot: String?, skipKsud: Boolean, onBack: () ->
         }
     }
     val status = when {
+        completed -> FlashStatus.SUCCESS
         flash.error.isNotEmpty() -> FlashStatus.FAILED
         flash.isCompleted -> FlashStatus.SUCCESS
         else -> FlashStatus.RUNNING

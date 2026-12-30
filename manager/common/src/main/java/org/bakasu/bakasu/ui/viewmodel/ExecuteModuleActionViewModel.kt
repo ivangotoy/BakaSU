@@ -19,6 +19,7 @@ import org.bakasu.bakasu.domain.usecase.SaveModuleActionLogUseCase
 data class ExecuteModuleActionUiState(
     val output: String = "",
     val running: Boolean = true,
+    val successful: Boolean? = null,
     val interrupted: Boolean = false,
 )
 
@@ -64,7 +65,8 @@ class ExecuteModuleActionViewModel(
         if (actionJob?.isActive == true) return
         if (restored == null) savedState[RUNNING] = true
         log.clear()
-        mutableState.value = ExecuteModuleActionUiState()
+        // a run that had ended keeps its result
+        mutableState.value = ExecuteModuleActionUiState(successful = if (restored == false) savedState[SUCCESSFUL] else null)
         actionJob = viewModelScope.launch {
             executeModuleAction(moduleId, reattach = restored != null).collect { update ->
                 when (update) {
@@ -72,7 +74,8 @@ class ExecuteModuleActionViewModel(
 
                     is ModuleActionUpdate.Completed -> {
                         savedState[RUNNING] = false
-                        mutableState.update { it.copy(running = false) }
+                        savedState[SUCCESSFUL] = update.successful
+                        mutableState.update { it.copy(running = false, successful = update.successful) }
                         mutableEvents.emit(ExecuteModuleActionUiEvent.Completed(update.successful))
                     }
                 }
@@ -103,6 +106,7 @@ class ExecuteModuleActionViewModel(
 
     private companion object {
         const val RUNNING = "running"
+        const val SUCCESSFUL = "successful"
         const val CLEAR_SCREEN = "\u001B[H\u001B[J"
     }
 }

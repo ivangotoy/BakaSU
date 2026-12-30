@@ -3,13 +3,21 @@ package org.bakasu.bakasu.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.bakasu.bakasu.domain.model.OpenRedirectItem
 import org.bakasu.bakasu.domain.model.SuSFSConfig
 import org.bakasu.bakasu.domain.model.SuSFSSlotInfo
@@ -137,6 +145,26 @@ sealed interface SuSFSUiEvent {
 class SuSFSViewModel(
     private val configUseCase: SuSFSConfigUseCase,
 ) : ViewModel() {
+    // an import goes on to its end when its page is left and this view model is cleared.
+    // Not immediate: a reply is completed before the change is in the state, the import must not go on in between.
+    val importScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    /** An import has ended after its page was left, or the config was replaced: what an open page shows is out of date. */
+    val importsEnded: SharedFlow<Unit> = mutableImportsEnded.asSharedFlow()
+
+    /** Adds all [items], returns how many were added. [pageScope] is the scope of the page that asks. */
+    suspend fun <T> importAll(pageScope: CoroutineScope, items: List<T>, add: suspend (T) -> Boolean): Int {
+        // adds run beside each other; only a restore asked for before them comes first: it would delete them
+        replaceMutex.withLock { runningAdds.update { it + 1 } }
+        val added = try {
+            items.count { add(it) }
+        } finally {
+            runningAdds.update { it - 1 }
+        }
+        if (!pageScope.isActive) mutableImportsEnded.tryEmit(Unit)
+        return added
+    }
+
     private val mutableState = MutableStateFlow(SuSFSUiState())
     private val mutableEvents = MutableSharedFlow<SuSFSUiEvent>(extraBufferCapacity = 1)
 
@@ -163,16 +191,17 @@ class SuSFSViewModel(
                     }
             }
 
-            is SuSFSUiAction.RestoreDefault -> viewModelScope.launch {
-                executeBoolean(action.reply) { configUseCase.restoreDefaultConfig() }
+            is SuSFSUiAction.RestoreDefault -> importScope.launch(Dispatchers.Main.immediate) {
+                executeBoolean(action.reply) { replaceConfig { configUseCase.restoreDefaultConfig() } }
                     .ifSaved { null }
+                mutableImportsEnded.tryEmit(Unit)
             }
 
             is SuSFSUiAction.LoadStatusInfo -> viewModelScope.launch {
                 executeStatusInfo(action.reply, action.forceRefresh)
             }
 
-            is SuSFSUiAction.AddSusPath -> viewModelScope.launch {
+            is SuSFSUiAction.AddSusPath -> importScope.launch(Dispatchers.Main.immediate) {
                 executeBoolean(action.reply) {
                     if (action.loop) {
                         configUseCase.addSusPathLoop(action.path)
@@ -192,7 +221,7 @@ class SuSFSViewModel(
                     }
             }
 
-            is SuSFSUiAction.AddSusKstat -> viewModelScope.launch {
+            is SuSFSUiAction.AddSusKstat -> importScope.launch(Dispatchers.Main.immediate) {
                 val values = action.values ?: SusKstatStatically(
                     null, null, null, null, null, null,
                     null, null, null, null, null, null,
@@ -255,7 +284,7 @@ class SuSFSViewModel(
                     .ifSaved { it.copy(cmdline_or_bootconfig = action.path) }
             }
 
-            is SuSFSUiAction.AddOpenRedirect -> viewModelScope.launch {
+            is SuSFSUiAction.AddOpenRedirect -> importScope.launch(Dispatchers.Main.immediate) {
                 executeBoolean(action.reply) {
                     configUseCase.addOpenRedirect(
                         action.targetPath,
@@ -277,7 +306,7 @@ class SuSFSViewModel(
                     }
             }
 
-            is SuSFSUiAction.AddSusMap -> viewModelScope.launch {
+            is SuSFSUiAction.AddSusMap -> importScope.launch(Dispatchers.Main.immediate) {
                 executeBoolean(action.reply) { configUseCase.addSusMap(action.path) }
                     .ifSaved { it.copy(sus_map = it.sus_map + action.path) }
             }
@@ -309,12 +338,13 @@ class SuSFSViewModel(
                 executeBoolean(action.reply) { configUseCase.exportConfig(action.uri) }
             }
 
-            is SuSFSUiAction.ImportConfig -> viewModelScope.launch {
+            is SuSFSUiAction.ImportConfig -> importScope.launch(Dispatchers.Main.immediate) {
                 executeBoolean(action.reply) {
-                    val leftOut = configUseCase.importConfig(action.uri)
+                    val leftOut = replaceConfig { configUseCase.importConfig(action.uri) }
                     mutableState.value = mutableState.value.copy(importLeftOut = leftOut.orEmpty())
                     leftOut != null
                 }.ifSaved { null }
+                mutableImportsEnded.tryEmit(Unit)
             }
 
             SuSFSUiAction.DismissImportLeftOut ->
@@ -322,8 +352,23 @@ class SuSFSViewModel(
         }
     }
 
+    // for all view models: an import goes on in the one of a page that was left
+    private companion object {
+        val runningAdds = MutableStateFlow(0)
+
+        // held while the config is replaced: an add begins before or after it
+        val replaceMutex = Mutex()
+        val mutableImportsEnded = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+        // waits for the adds that run: their remaining entries would end up in the new config
+        suspend fun <T> replaceConfig(replace: suspend () -> T): T = replaceMutex.withLock {
+            runningAdds.first { it == 0 }
+            replace()
+        }
+    }
+
     private fun runOperation(refresh: Boolean, reply: SuSFSCommandReply?) {
-        viewModelScope.launch {
+        importScope.launch(Dispatchers.Main.immediate) {
             mutableState.value = mutableState.value.copy(
                 isLoading = !refresh,
                 isRefreshing = refresh,

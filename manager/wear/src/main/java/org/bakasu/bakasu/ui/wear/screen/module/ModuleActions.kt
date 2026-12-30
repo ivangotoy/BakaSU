@@ -167,21 +167,21 @@ fun ModuleChangelogPage(module: InstalledModule?, onBack: () -> Unit) {
 fun ExecuteModulePage(moduleId: String, requests: ReceiveChannel<String>, onBack: () -> Unit, onCompleted: () -> Unit) {
     val viewModel = koinViewModel<ExecuteModuleActionViewModel>(parameters = { parametersOf(moduleId) })
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var successful by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var completed by rememberSaveable { mutableStateOf(false) }
     val navigator = rememberNavigator(onExit = onBack, initialRoute = Route.OperationStatus)
     var result by remember { mutableStateOf<String?>(null) }
     val saved = stringResource(R.string.log_saved)
     val failed = stringResource(R.string.operation_failed)
+    // from the state: the event is lost while the page is rebuilt
+    LaunchedEffect(state.running, completed) {
+        if (!state.running && !completed) onCompleted()
+        completed = !state.running
+    }
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
-                is ExecuteModuleActionUiEvent.Completed -> {
-                    successful = event.successful
-                    onCompleted()
-                }
-
+                is ExecuteModuleActionUiEvent.Completed -> Unit
                 is ExecuteModuleActionUiEvent.LogSaved -> result = saved
-
                 is ExecuteModuleActionUiEvent.Error -> result = failed
             }
         }
@@ -190,7 +190,7 @@ fun ExecuteModulePage(moduleId: String, requests: ReceiveChannel<String>, onBack
         for (id in requests) {
             // ksud refuses a second start while the script of an earlier run is still at work
             if (id != moduleId || viewModel.state.value.running) continue
-            successful = null
+            completed = false
             viewModel.dispatch(ExecuteModuleActionUiAction.Execute)
         }
     }
@@ -210,14 +210,14 @@ fun ExecuteModulePage(moduleId: String, requests: ReceiveChannel<String>, onBack
                 Chip(
                     spec,
                     stringResource(
-                        when (successful) {
+                        when (state.successful) {
                             true -> R.string.module_action_success
                             false -> R.string.operation_failed
                             null -> if (state.running) AppR.string.wear_running else R.string.horizon_unknown_error
                         },
                     ),
                     secondaryLabel = lines.lastOrNull { it.isNotBlank() },
-                    icon = when (successful) {
+                    icon = when (state.successful) {
                         true -> Icons.Rounded.CheckCircle
                         false -> Icons.Rounded.Error
                         null -> if (state.running) Icons.Rounded.PlayArrow else Icons.Rounded.Error
