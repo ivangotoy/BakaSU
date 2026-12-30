@@ -1111,7 +1111,9 @@ pub fn run_action(id: &str) -> Result<()> {
 
     let action_script_path = format!("/data/adb/modules/{id}/action.sh");
 
-    // the script goes on when Android ends the app that started it: a second start is refused, not run beside it
+    // The script goes on when Android ends the app that started it: a second start is refused, not run beside it.
+    // Android ends all of the app's cgroup, so ksud leaves it too: the lock ends with ksud.
+    switch_cgroups();
     let script = File::open(&action_script_path).ok();
     if let Some(script) = &script
         && matches!(script.try_lock(), Err(TryLockError::WouldBlock))
