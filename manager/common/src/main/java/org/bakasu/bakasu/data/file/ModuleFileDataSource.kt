@@ -13,6 +13,9 @@ class ModuleUtils {
         const val TAG = "ModuleUtils"
     }
 
+    // the marks of a script stay, those of an emoji (U+FE0F, U+20E3) go with it
+    private val notInNames = Regex("[^\\p{L}\\p{Mn}\\p{Mc}\\p{N}\\s\\-_.@()]|[\\uFE00-\\uFE0F]")
+
     /**
      * Extracts the module name from a module ZIP file.
      *
@@ -35,10 +38,7 @@ class ModuleUtils {
                 val entry = zip.getEntry("module.prop") ?: return@withInstallArchive null
                 val prop = Properties()
                 zip.getInputStream(entry).bufferedReader().use { prop.load(it) }
-                prop.getProperty("name")?.replace(
-                    Regex("[^\\p{L}\\p{M}\\p{N}\\s\\-_.@()]"),
-                    "",
-                )?.trim()
+                prop.getProperty("name")?.replace(notInNames, "")?.trim()
             }
             if (!name.isNullOrBlank()) return name
         } catch (e: Exception) {
@@ -48,10 +48,7 @@ class ModuleUtils {
         val fallback = uri.lastPathSegment
             ?.substringAfterLast('/')
             ?.removeSuffix(".zip")
-            ?.replace(
-                Regex("[^\\p{L}\\p{M}\\p{N}\\s\\-_.@()]"),
-                "",
-            )
+            ?.replace(notInNames, "")
             ?.trim()
             ?.ifEmpty { null }
             ?: context.getString(R.string.unknown_module)
