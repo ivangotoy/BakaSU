@@ -155,7 +155,7 @@ void disable_seccomp(void)
 #endif
 }
 
-int escape_with_root_profile(void)
+int __escape_with_root_profile(bool exec_ksud_by_path)
 {
     int ret = 0;
     struct cred *cred;
@@ -231,10 +231,11 @@ int escape_with_root_profile(void)
 #endif
 
     // setup capabilities
-    // we need CAP_DAC_READ_SEARCH becuase `/data/adb/ksud` is not accessible for non root process
+    memcpy(&cred->cap_effective, &profile->capabilities.effective, sizeof(cred->cap_effective));
+    // an exec by path needs CAP_DAC_READ_SEARCH because `/data/adb/ksud` is not accessible for non root process
     // we add it here but don't add it to cap_inhertiable, it would be dropped automaticly after exec!
-    u64 cap_for_ksud = profile->capabilities.effective | CAP_DAC_READ_SEARCH;
-    memcpy(&cred->cap_effective, &cap_for_ksud, sizeof(cred->cap_effective));
+    if (exec_ksud_by_path)
+        cap_raise(cred->cap_effective, CAP_DAC_READ_SEARCH);
     memcpy(&cred->cap_permitted, &profile->capabilities.effective, sizeof(cred->cap_permitted));
     memcpy(&cred->cap_bset, &profile->capabilities.effective, sizeof(cred->cap_bset));
     if (profile->uid != 0) {
@@ -270,6 +271,11 @@ out_abort_creds:
         ksu_put_root_profile(profile);
     abort_creds(cred);
     return ret;
+}
+
+int escape_with_root_profile(void)
+{
+    return __escape_with_root_profile(false);
 }
 
 void escape_to_root_for_init(void)

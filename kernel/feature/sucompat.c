@@ -360,7 +360,7 @@ static inline int do_ksu_handle_execveat_sucompat(int *fd, const char *filename,
     revert_creds(old_cred);
     pending_sucompat = ksu_sulog_capture_sucompat_manual(filename, *argv, GFP_KERNEL);
 
-    escape_with_root_profile();
+    __escape_with_root_profile(true);
     memcpy((void *)filename, ksud_path, sizeof(ksud_path));
 
     ksu_sulog_emit_pending(pending_sucompat, 0, GFP_KERNEL);
