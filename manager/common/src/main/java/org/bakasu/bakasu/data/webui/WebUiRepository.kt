@@ -61,7 +61,8 @@ class WebUiRepository(
                     override fun onAddElement(s: String) = onStderr(s)
                 }
                 val future = shell.newJob().add(command).to(stdout, stderr).enqueue()
-                CompletableFuture.supplyAsync { future.get() }
+                // Each running command blocks a thread; the default pool has fewer of them than the processor has cores.
+                CompletableFuture.supplyAsync({ future.get() }, Shell.EXECUTOR)
                     .thenAccept { result ->
                         onComplete(
                             WebUiCommandResult(
