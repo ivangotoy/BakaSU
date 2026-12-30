@@ -496,7 +496,7 @@
     <string name="susfs_backup_import_success">配置匯入成功</string>
     <string name="susfs_backup_export_failed">匯出配置失敗</string>
     <string name="susfs_backup_import_failed">匯入配置失敗</string>
-    <string name="susfs_backup_import_left_out">以下值無法套用，因此未匯入</string>
+    <string name="susfs_backup_import_left_out">以下值未匯入</string>
     <string name="susfs_backup_import_confirm_title">確認匯入</string>
     <string name="susfs_backup_import_confirm_message">咁會覆蓋現有嘅 SuSFS 配置，繼續？</string>
     <string name="susfs_backup_import_label">匯入</string>

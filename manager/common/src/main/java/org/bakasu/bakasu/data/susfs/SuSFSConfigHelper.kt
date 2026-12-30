@@ -21,7 +21,7 @@ class SuSFSConfigHelper(
         const val CURRENT_VERSION: Int = 2
 
         // userspace/ksud/src/android/susfs/config/cli.rs prints one such line per value it leaves out
-        private const val NOT_RESTORED = "Not restored, no start could apply it: "
+        private const val NOT_RESTORED = "Not restored: "
     }
 
     private val gson = Gson()

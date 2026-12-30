@@ -68,21 +68,25 @@ class WebUiNavigationTest {
          * and a request without an answer is loaded. onPageStarted comes only after that, too late to stop it.
          */
         fun loadsFromTheNetwork(url: String, method: String = "GET", mainFrame: Boolean = true): Boolean {
-            val request = object : WebResourceRequest {
-                override fun getUrl(): Uri = Uri.parse(url)
-
-                override fun isForMainFrame() = mainFrame
-
-                override fun isRedirect() = false
-
-                override fun hasGesture() = true
-
-                override fun getMethod() = method
-
-                override fun getRequestHeaders(): Map<String, String> = emptyMap()
-            }
+            val request = request(url, method, mainFrame)
             if (method == "GET" && mainFrame && client.shouldOverrideUrlLoading(this, request)) return false
             return client.shouldInterceptRequest(this, request) == null
+        }
+
+        fun answer(url: String) = client.shouldInterceptRequest(this, request(url, "GET", true))
+
+        private fun request(url: String, method: String, mainFrame: Boolean) = object : WebResourceRequest {
+            override fun getUrl(): Uri = Uri.parse(url)
+
+            override fun isForMainFrame() = mainFrame
+
+            override fun isRedirect() = false
+
+            override fun hasGesture() = true
+
+            override fun getMethod() = method
+
+            override fun getRequestHeaders(): Map<String, String> = emptyMap()
         }
     }
 
@@ -113,11 +117,22 @@ class WebUiNavigationTest {
         assertEquals(listOf("/data/adb/modules/demo/webroot/saved.html"), openedFiles)
     }
 
+    // every frame has the ksu interface: the WebView is told with each file of the module to show only the module's own frames
     @Test
-    fun framesAndResourcesOfOtherSitesLoad() {
+    fun filesOfTheModuleForbidFramesOfOtherSites() {
         val page = modulePage()
 
-        assertTrue(page.loadsFromTheNetwork("https://example.org/frame.html", mainFrame = false))
+        for (path in listOf("index.html", "sub/frame.html", "missing.html")) {
+            val policy = page.answer("https://mui.kernelsu.org/$path")!!.responseHeaders["Content-Security-Policy"]
+            assertEquals(path, "frame-src 'self' blob: data:; object-src 'self' blob: data:", policy)
+        }
+    }
+
+    @Test
+    fun resourcesOfOtherSitesLoad() {
+        val page = modulePage()
+
+        assertTrue(page.loadsFromTheNetwork("https://example.org/script.js", mainFrame = false))
         assertTrue(page.loadsFromTheNetwork("https://example.org/api", method = "POST", mainFrame = false))
     }
 

@@ -5,7 +5,7 @@ use crate::android::susfs::{
     macros::ensure_path_exists,
 };
 use anyhow::Result;
-use std::{mem::take, path::Path};
+use std::{fs, mem::take, path::Path};
 
 impl Config {
     pub fn set_priority_uid_filter(&mut self, apps: &str) -> Result<&mut Self> {
@@ -178,7 +178,7 @@ impl Config {
     }
 
     /// For a config that comes from outside: leaves out what no start could apply, so that it does
-    /// not cost the other settings. Returns what was left out.
+    /// not cost the other settings, and redirects to files that an app can change. Returns what was left out.
     pub fn drop_unusable(&mut self) -> Vec<anyhow::Error> {
         let mut dropped = Vec::new();
         let mut usable = |path: &mut String, check: fn(&str) -> Result<()>| {
@@ -210,12 +210,18 @@ impl Config {
             .into_iter()
             .filter_map(|mut path| usable(&mut path, validate::validate_path).then_some(path))
             .collect();
-        let redirect = validate::validate_open_redirect_path;
         self.open_redirect = take(&mut self.open_redirect)
             .into_iter()
             .filter_map(|mut i| {
-                (usable(&mut i.target_path, redirect) && usable(&mut i.redirected_path, redirect))
-                    .then_some(i)
+                // without links: whoever owns one could point it elsewhere later
+                if !i.redirected_path.is_empty()
+                    && let Ok(real) = fs::canonicalize(Path::new("/").join(&i.redirected_path))
+                {
+                    i.redirected_path = real.to_string_lossy().into_owned();
+                }
+                (usable(&mut i.target_path, validate::validate_open_redirect_path)
+                    && usable(&mut i.redirected_path, validate::validate_redirect_source))
+                .then_some(i)
             })
             .collect();
         if let Err(e) = validate::validate_uname(&self.uname.release, &self.uname.version) {
@@ -254,6 +260,40 @@ mod tests {
         assert_eq!(config.cmdline_or_bootconfig, path);
         assert!(config.set_cmdline_or_bootconfig("").is_ok());
         assert_eq!(config.cmdline_or_bootconfig, "");
+    }
+
+    // this test does not run as root, so its own files stand for those of an app
+    #[test]
+    fn leaves_redirects_to_files_others_can_change_out_of_a_config_from_outside() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file");
+        fs::write(&file, "").unwrap();
+        std::os::unix::fs::symlink("nowhere", dir.path().join("link")).unwrap();
+        let dir = dir.path().to_str().unwrap();
+
+        for (i, path) in [
+            String::new(),
+            "/proc/version".to_string(),
+            format!("{dir}/file"),
+            format!("{dir}/not/there/now"),
+            format!("{dir}/link"),
+            format!("/not/there/now/../../..{dir}/file"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut config = Config::default();
+            config.open_redirect.insert(super::OpenRedirectItem {
+                target_path: "/data/adb/ksud".to_string(),
+                redirected_path: path.clone(),
+                uid_scheme: [super::UidScheme::NonApp, super::UidScheme::UnmountedApp][i % 2],
+            });
+
+            let dropped = config.drop_unusable();
+
+            assert!(config.open_redirect.is_empty(), "{path}");
+            assert_eq!(dropped.len(), 1, "{dropped:?}");
+        }
     }
 
     #[test]
