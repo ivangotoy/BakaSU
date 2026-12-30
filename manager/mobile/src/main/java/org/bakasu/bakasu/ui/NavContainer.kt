@@ -186,10 +186,12 @@ fun NavContainer(
     }
     val installRepositoryModule: (Uri, CatalogModule, ModuleReleaseAsset, () -> Boolean) -> Unit = { uri, module, asset, canInstall ->
         applicationScope.launch(Dispatchers.IO) {
-            if (!canInstall()) return@launch
             val moduleId = if (module.isScript) module.moduleId else runCatching { extractModuleId(uri.toString()) }.getOrNull()
             withContext(Dispatchers.Main) {
-                if (!canInstall()) return@withContext
+                if (!canInstall()) {
+                    Toast.makeText(context.applicationContext, R.string.repo_update_unverifiable, Toast.LENGTH_LONG).show()
+                    return@withContext
+                }
                 val expected = asset.expected
                 if (module.isScript && expected != null) {
                     pendingNavigation.post(Route.ScriptRun(uri.toString(), module.moduleId, expected.size, expected.sha256, displayName = module.moduleName))

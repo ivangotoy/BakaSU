@@ -198,6 +198,26 @@ class Shortcut(
         deleteShortcut(context, "module_webui_$moduleId")
     }
 
+    /**
+     * Disables the shortcuts of an uninstalled module. One the user deleted is disabled already, with an
+     * empty message, and stays so: [enableModuleShortcuts] brings back only those with a [message].
+     */
+    fun disableModuleShortcuts(context: Context, moduleId: String, message: String) {
+        val deleted = shortcutsDisabledByApp(context, moduleId).map { it.id }
+        (listOf("module_action_$moduleId", "module_webui_$moduleId") - deleted).forEach { deleteShortcut(context, it, message) }
+    }
+
+    /** Enables what [disableModuleShortcuts] disabled, after the uninstall was undone. */
+    fun enableModuleShortcuts(context: Context, moduleId: String) {
+        val disabled = shortcutsDisabledByApp(context, moduleId).filter { !it.disabledMessage.isNullOrEmpty() }
+        if (disabled.isEmpty()) return
+        try {
+            ShortcutManagerCompat.enableShortcuts(context, disabled)
+        } catch (t: Throwable) {
+            Log.w(TAG, "enableModuleShortcuts: exception for moduleId=$moduleId: ${t.message}", t)
+        }
+    }
+
     fun loadShortcutBitmap(context: Context, iconUri: String?): Bitmap? {
         if (iconUri.isNullOrBlank()) {
             return null
@@ -275,7 +295,17 @@ class Shortcut(
         false
     }
 
-    private fun deleteShortcut(context: Context, id: String) {
+    private fun shortcutsDisabledByApp(context: Context, moduleId: String): List<ShortcutInfoCompat> = try {
+        ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED).filter {
+            (it.id == "module_action_$moduleId" || it.id == "module_webui_$moduleId") &&
+                !it.isEnabled && !disabledByActivitySwitch(it.isEnabled, it.disabledReason)
+        }
+    } catch (t: Throwable) {
+        Log.w(TAG, "shortcutsDisabledByApp: exception for moduleId=$moduleId: ${t.message}", t)
+        emptyList()
+    }
+
+    private fun deleteShortcut(context: Context, id: String, message: String = "") {
         try {
             ShortcutManagerCompat.removeDynamicShortcuts(context, listOf(id))
             Log.d(TAG, "deleteShortcut: removed dynamic shortcut id=$id")
@@ -292,7 +322,7 @@ class Shortcut(
             Log.w(TAG, "deleteShortcut: enableShortcuts exception for id=$id: ${t.message}", t)
         }
         try {
-            ShortcutManagerCompat.disableShortcuts(context, listOf(id), "")
+            ShortcutManagerCompat.disableShortcuts(context, listOf(id), message)
             Log.d(TAG, "deleteShortcut: disabled shortcut id=$id")
         } catch (t: Throwable) {
             Log.w(TAG, "deleteShortcut: disableShortcuts exception for id=$id: ${t.message}", t)
