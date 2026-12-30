@@ -384,6 +384,7 @@ private fun AppProfileInner(
                                             item {
                                                 TemplateConfig(
                                                     profile = profile,
+                                                    refusedSaves = refusedSaves,
                                                     onViewTemplate = onViewTemplate,
                                                     onProfileChange = onProfileChange,
                                                 )

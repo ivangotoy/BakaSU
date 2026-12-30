@@ -42,6 +42,7 @@ import org.koin.compose.viewmodel.koinViewModel
 @Composable
 fun TemplateConfig(
     profile: AppProfile,
+    refusedSaves: Int = 0,
     onViewTemplate: (id: String) -> Unit = {},
     onProfileChange: (AppProfile) -> Unit,
 ) {
@@ -53,7 +54,8 @@ fun TemplateConfig(
         viewModel.dispatch(TemplateUiAction.Refresh())
     }
 
-    var template by rememberSaveable(profile.rootTemplate) {
+    // a refused save can bring the old profile back before this sees the new one
+    var template by rememberSaveable(profile.rootTemplate, refusedSaves) {
         mutableStateOf(profile.rootTemplate ?: "")
     }
     val profileTemplates = listOf("None") + uiState.profileTemplates
