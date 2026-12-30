@@ -18,4 +18,14 @@ class HasFlashOfTest {
         assertFalse(listOf(Route.Main, Route.Flash.moduleUpdate("file:///other.zip")).hasFlashOf(listOf(zip)))
         assertFalse(listOf<Route>(Route.Main).hasFlashOf(listOf(zip)))
     }
+
+    // several zips are installed in one go: a second request for any of them must not start it again
+    @Test
+    fun everyZipOfABatchIsFound() {
+        val batch = listOf("file:///first.zip", "file:///middle.zip", "file:///last.zip")
+        val backStack = listOf(Route.Main, Route.Flash.modules(batch))
+
+        batch.forEach { assertTrue(it, backStack.hasFlashOf(listOf(it))) }
+        assertFalse(backStack.hasFlashOf(listOf(zip)))
+    }
 }

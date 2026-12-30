@@ -62,13 +62,15 @@ class Navigator(
      * Pop the top key if present.
      */
     fun pop() {
-        val currentTime = System.currentTimeMillis()
+        // not the wall clock: set back, it would block back until the old time is reached again
+        val currentTime = System.nanoTime() / 1_000_000
         if (currentTime - lastPopTime < 100) {
             Log.i("Navigator", "pop call more than 1 times in 100ms, ignore!")
             return
         }
 
         if (backStackSize() <= 1) return
+        lastPopTime = currentTime
         backStack.removeLastOrNull()
     }
 
@@ -93,8 +95,15 @@ class Navigator(
      * Set a result for the given request and then pop.
      */
     fun <T : Any> setResult(requestKey: String, value: T) {
-        ensureChannel(requestKey).tryEmit(value)
+        sendResult(requestKey, value)
         pop()
+    }
+
+    /**
+     * Set a result for the given request, the page on top stays.
+     */
+    fun <T : Any> sendResult(requestKey: String, value: T) {
+        ensureChannel(requestKey).tryEmit(value)
     }
 
     /**

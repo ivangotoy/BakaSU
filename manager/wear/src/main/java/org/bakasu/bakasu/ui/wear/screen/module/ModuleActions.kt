@@ -25,6 +25,7 @@ import androidx.navigation3.runtime.NavKey
 import androidx.wear.compose.foundation.LocalScreenIsActive
 import androidx.wear.compose.material3.ButtonDefaults
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.launch
 import org.bakasu.bakasu.R
 import org.bakasu.bakasu.domain.model.CatalogModule
@@ -163,7 +164,7 @@ fun ModuleChangelogPage(module: InstalledModule?, onBack: () -> Unit) {
 }
 
 @Composable
-fun ExecuteModulePage(moduleId: String, onBack: () -> Unit, onCompleted: () -> Unit) {
+fun ExecuteModulePage(moduleId: String, requests: ReceiveChannel<String>, onBack: () -> Unit, onCompleted: () -> Unit) {
     val viewModel = koinViewModel<ExecuteModuleActionViewModel>(parameters = { parametersOf(moduleId) })
     val state by viewModel.state.collectAsStateWithLifecycle()
     var completed by rememberSaveable { mutableStateOf(false) }
@@ -172,7 +173,7 @@ fun ExecuteModulePage(moduleId: String, onBack: () -> Unit, onCompleted: () -> U
     val saved = stringResource(R.string.log_saved)
     val failed = stringResource(R.string.operation_failed)
     // from the state: the event is lost while the page is rebuilt
-    LaunchedEffect(state.running) {
+    LaunchedEffect(state.running, completed) {
         if (!state.running && !completed) onCompleted()
         completed = !state.running
     }
@@ -185,6 +186,14 @@ fun ExecuteModulePage(moduleId: String, onBack: () -> Unit, onCompleted: () -> U
 
                 is ExecuteModuleActionUiEvent.Error -> result = failed
             }
+        }
+    }
+    LaunchedEffect(viewModel) {
+        for (id in requests) {
+            // ksud refuses a second start while the script of an earlier run is still at work
+            if (id != moduleId || viewModel.state.value.running) continue
+            completed = false
+            viewModel.dispatch(ExecuteModuleActionUiAction.Execute)
         }
     }
     val lines = remember(state.output) { state.output.toLogLines() }
@@ -206,14 +215,14 @@ fun ExecuteModulePage(moduleId: String, onBack: () -> Unit, onCompleted: () -> U
                         when (state.successful) {
                             true -> R.string.module_action_success
                             false -> R.string.operation_failed
-                            null -> AppR.string.wear_running
+                            null -> if (state.running) AppR.string.wear_running else R.string.horizon_unknown_error
                         },
                     ),
                     secondaryLabel = lines.lastOrNull { it.isNotBlank() },
                     icon = when (state.successful) {
                         true -> Icons.Rounded.CheckCircle
                         false -> Icons.Rounded.Error
-                        null -> Icons.Rounded.PlayArrow
+                        null -> if (state.running) Icons.Rounded.PlayArrow else Icons.Rounded.Error
                     },
                 )
             }
@@ -279,7 +288,7 @@ internal fun EntryProviderScope<NavKey>.moduleEntries(
     }
     entry<Route.ModuleAction> { route ->
         val moduleViewModel = koinActivityViewModel<ModuleViewModel>()
-        ExecuteModulePage(route.id, navigator::back) { moduleViewModel.dispatch(ModuleUiAction.Refresh()) }
+        ExecuteModulePage(route.id, navigator.actionRequests, navigator::back) { moduleViewModel.dispatch(ModuleUiAction.Refresh()) }
     }
     entry<Route.ModuleUpdate> { route ->
         val moduleViewModel = installedModulesViewModel()

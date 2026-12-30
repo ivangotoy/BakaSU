@@ -1,5 +1,6 @@
 package org.bakasu.bakasu.ui.viewmodel
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
@@ -19,9 +20,11 @@ data class ExecuteModuleActionUiState(
     val output: String = "",
     val running: Boolean = true,
     val successful: Boolean? = null,
+    val interrupted: Boolean = false,
 )
 
 sealed interface ExecuteModuleActionUiAction {
+    data object Execute : ExecuteModuleActionUiAction
     data object SaveLog : ExecuteModuleActionUiAction
 }
 
@@ -35,6 +38,7 @@ class ExecuteModuleActionViewModel(
     private val moduleId: String,
     private val executeModuleAction: ExecuteModuleActionUseCase,
     private val saveModuleActionLog: SaveModuleActionLogUseCase,
+    private val savedState: SavedStateHandle,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(ExecuteModuleActionUiState())
     private val mutableEvents =
@@ -46,28 +50,35 @@ class ExecuteModuleActionViewModel(
     val events: SharedFlow<ExecuteModuleActionUiEvent> = mutableEvents.asSharedFlow()
 
     init {
-        execute()
+        // set on a page that came back after Android ended the app: it must not run the action again
+        execute(restored = savedState[RUNNING])
     }
 
     fun dispatch(action: ExecuteModuleActionUiAction) {
         when (action) {
+            ExecuteModuleActionUiAction.Execute -> execute(restored = null)
             ExecuteModuleActionUiAction.SaveLog -> saveLog()
         }
     }
 
-    private fun execute() {
+    private fun execute(restored: Boolean?) {
         if (actionJob?.isActive == true) return
+        if (restored == null) savedState[RUNNING] = true
+        log.clear()
+        mutableState.value = ExecuteModuleActionUiState()
         actionJob = viewModelScope.launch {
-            executeModuleAction(moduleId).collect { update ->
+            executeModuleAction(moduleId, reattach = restored != null).collect { update ->
                 when (update) {
                     is ModuleActionUpdate.Output -> appendOutput(update.text, update.isError)
 
                     is ModuleActionUpdate.Completed -> {
+                        savedState[RUNNING] = false
                         mutableState.update { it.copy(running = false, successful = update.successful) }
                         mutableEvents.emit(ExecuteModuleActionUiEvent.Completed(update.successful))
                     }
                 }
             }
+            mutableState.update { if (it.running) it.copy(running = false, interrupted = restored == true) else it }
         }
     }
 
@@ -92,6 +103,7 @@ class ExecuteModuleActionViewModel(
     }
 
     private companion object {
+        const val RUNNING = "running"
         const val CLEAR_SCREEN = "\u001B[H\u001B[J"
     }
 }
