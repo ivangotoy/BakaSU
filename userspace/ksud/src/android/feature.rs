@@ -10,7 +10,7 @@ use const_format::concatcp;
 
 use crate::feature_id::{FeatureId, parse_feature_id};
 use crate::{
-    android::{ksucalls, module, sulog},
+    android::{ksucalls, module, sulog, utils},
     defs,
 };
 
@@ -97,7 +97,7 @@ pub fn load_binary_config() -> Result<HashMap<u32, u64>> {
 }
 
 pub fn save_binary_config(features: &HashMap<u32, u64>) -> Result<()> {
-    crate::android::utils::ensure_dir_exists(Path::new(defs::WORKING_DIR))?;
+    utils::ensure_dir_exists(Path::new(defs::WORKING_DIR))?;
 
     let path = Path::new(FEATURE_CONFIG_PATH);
     // written to a temp file and renamed over the config: an interrupted save keeps the old one
@@ -369,6 +369,12 @@ pub fn load_config_and_apply() -> Result<()> {
 
 pub fn save_config(only: Option<&str>) -> Result<()> {
     let only = only.map(parse_feature_id).transpose()?;
+    // Safe mode skips init_features: the kernel holds its defaults instead of the saved values
+    if only.is_none() && utils::is_safe_mode() {
+        bail!(
+            "Safe mode: saving all features would replace the saved values by the defaults. Save a changed one by its name: ksud feature save <id>"
+        );
+    }
     // Keep persisted values of forced features, they are in effect again once
     // the boot config no longer forces them.
     let mut features = load_binary_config().unwrap_or_default();
