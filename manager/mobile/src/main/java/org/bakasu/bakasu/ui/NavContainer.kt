@@ -61,14 +61,17 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -169,11 +172,17 @@ fun NavContainer(
     val backStack = rememberNavBackStack<Route>(Route.Main)
     val navigator = remember(backStack) { Navigator(backStack) }
     // a download that completes after an activity recreation still starts its install: its callback
-    // posts the route here (app scope) and the current container pushes it
+    // posts the route here (app scope) and the container of the window in use pushes it, or a visible
+    // one while none is in use (split screen on Android 8 and 9)
     val pendingNavigation = koinInject<PendingNavigation>()
     val applicationScope = koinInject<CoroutineScope>(applicationScopeQualifier)
     LaunchedEffect(navigator) {
-        pendingNavigation.pending.collect { if (it.isNotEmpty()) pendingNavigation.drain(navigator.backStack).forEach(navigator::push) }
+        launch { activity.repeatOnLifecycle(Lifecycle.State.RESUMED) { pendingNavigation.countWindowInUse() } }
+        activity.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            combine(pendingNavigation.pending, pendingNavigation.windowsInUse, activity.lifecycle.currentStateFlow) { routes, inUse, state ->
+                routes.isNotEmpty() && (inUse == 0 || state.isAtLeast(Lifecycle.State.RESUMED))
+            }.collect { if (it) pendingNavigation.drain(navigator.backStack).forEach(navigator::push) }
+        }
     }
     val installRepositoryModule: (Uri, CatalogModule, ModuleReleaseAsset, () -> Boolean) -> Unit = { uri, module, asset, canInstall ->
         applicationScope.launch(Dispatchers.IO) {
@@ -274,7 +283,8 @@ fun NavContainer(
                         suspendCancellableCoroutine { continuation ->
                             pendingPermission.start { result ->
                                 val finalResult = permissions.associateWith { perm ->
-                                    result[perm] ?: true
+                                    // not asked because granted before, or the request was interrupted (empty result)
+                                    result[perm] ?: (activity.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED)
                                 }
                                 callback(finalResult)
                                 continuation.resume(Unit) { _, _, _ -> }
