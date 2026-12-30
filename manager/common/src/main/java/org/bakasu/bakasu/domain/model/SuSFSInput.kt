@@ -14,6 +14,8 @@ val suSFSKstatFields = listOf(
     R.string.susfs_kstat_field_ctime_nsec, R.string.susfs_kstat_field_blocks, R.string.susfs_kstat_field_blksize,
 )
 
+fun isStaticKstatValue(text: String): Boolean = text.isBlank() || text.trim().toLongOrNull() != null
+
 fun parseStaticKstat(fields: List<String>): SusKstatStatically {
     val values = fields.map { it.trim().toLongOrNull() }
     return SusKstatStatically(

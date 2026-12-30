@@ -1,6 +1,8 @@
 package org.bakasu.bakasu.ui.wear.screen.susfs
 
 import android.net.Uri
+import android.widget.Toast.LENGTH_LONG
+import android.widget.Toast.makeText
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.padding
@@ -22,8 +24,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -31,6 +35,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.bakasu.bakasu.R
 import org.bakasu.bakasu.ui.component.rememberCustomDialog
@@ -91,6 +97,7 @@ fun SuSFSPage(onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var pendingImport by rememberSaveable { mutableStateOf("") }
+    val context = LocalContext.current
     val resources = LocalResources.current
     val failed = stringResource(AppR.string.wear_susfs_incomplete)
     val succeeded = stringResource(AppR.string.wear_susfs_applied)
@@ -142,10 +149,9 @@ fun SuSFSPage(onBack: () -> Unit) {
         if (busy || commands.isEmpty()) return
         busy = true
         result = null
-        scope.launch {
+        viewModel.importScope.launch {
             try {
-                var successCount = 0
-                commands.forEach { if (awaitSuSFSBoolean(viewModel, it)) successCount++ }
+                val successCount = viewModel.importAll(scope, commands) { awaitSuSFSBoolean(viewModel, it) }
                 if (successCount > 0) awaitSuSFSConfig(viewModel) { SuSFSUiAction.Load(it) }
                 val failCount = commands.size - successCount
                 result = if (commands.size > 1) {
@@ -155,6 +161,7 @@ fun SuSFSPage(onBack: () -> Unit) {
                 } else {
                     failed
                 }
+                if (!scope.isActive) makeText(context.applicationContext, result, LENGTH_LONG).show()
                 if (failCount == 0 && navigator.top is Route.SuSFSAdd) navigator.back()
             } finally {
                 busy = false
@@ -164,6 +171,13 @@ fun SuSFSPage(onBack: () -> Unit) {
 
     FeedbackEffect(result) { result = null }
     ActivityResumeEffect(viewModel) { refresh() }
+    LaunchedEffect(viewModel) {
+        viewModel.importsEnded.collect {
+            // an add that waited for a restore is still at work then, and reads nothing when it fails
+            snapshotFlow { busy || refreshing }.first { !it }
+            refresh()
+        }
+    }
     LaunchedEffect(viewModel) {
         viewModel.events.collect { if (it is SuSFSUiEvent.Error) result = it.message.ifBlank { failed } }
     }

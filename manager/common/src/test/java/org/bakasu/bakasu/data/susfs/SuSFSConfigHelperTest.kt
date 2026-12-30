@@ -22,7 +22,7 @@ class SuSFSConfigHelperTest {
     }
 
     // made-up ksud: `debug su` is the root shell, `config list_all` prints the saved file, `show` prints the file of
-    // that name and fails without one
+    // that name and fails without one, the kernel takes no kstat entry while there is a file named refuse
     @Before
     fun setUp() {
         File(libDir, System.mapLibraryName("ksud")).apply {
@@ -35,6 +35,7 @@ class SuSFSConfigHelperTest {
                 case "${'$'}2 ${'$'}3" in
                 "config list_all") cat config.json ;;
                 "show "*) cat "${'$'}3" ;;
+                add_sus_kstat*) [ ! -e refuse ] ;;
                 esac
                 """.trimIndent() + "\n",
             )
@@ -123,6 +124,34 @@ class SuSFSConfigHelperTest {
             ),
             calls.readLines(),
         )
+    }
+
+    // ksud knows the twelve values by their place only
+    @Test(timeout = 30_000)
+    fun staticKstatValuesKeepTheirPlaces() {
+        val values = "1 default default ${Long.MAX_VALUE} default default default default default default default 0"
+
+        val saved = runBlocking { helper().addSusKstatStatically("/data/x", ino = 1, size = Long.MAX_VALUE, blksize = 0) }
+
+        assertTrue(saved)
+        assertEquals(
+            listOf(
+                "susfs add_sus_kstat_statically /data/x $values",
+                "susfs config sus_kstat add /data/x statically $values",
+            ),
+            calls.readLines(),
+        )
+    }
+
+    // a saved entry is applied at every start, one the kernel refuses must not get there
+    @Test(timeout = 30_000)
+    fun kstatEntryRefusedByTheKernelIsNotSaved() {
+        File(libDir, "refuse").createNewFile()
+
+        val saved = runBlocking { listOf(helper().addSusKstat("/data/x"), helper().addSusKstatStatically("/data/x", size = 1)) }
+
+        assertEquals(listOf(false, false), saved)
+        assertEquals(emptyList<String>(), calls.readLines().filter { it.startsWith("susfs config") })
     }
 
     // SuSFS without a variant is still SuSFS

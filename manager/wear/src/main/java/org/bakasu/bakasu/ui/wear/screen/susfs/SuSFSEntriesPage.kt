@@ -38,6 +38,7 @@ import org.bakasu.bakasu.domain.model.SuSFSConfig
 import org.bakasu.bakasu.domain.model.SusKstatType
 import org.bakasu.bakasu.domain.model.UidScheme
 import org.bakasu.bakasu.domain.model.fieldValues
+import org.bakasu.bakasu.domain.model.isStaticKstatValue
 import org.bakasu.bakasu.domain.model.parseStaticKstat
 import org.bakasu.bakasu.domain.model.suSFSKstatFields
 import org.bakasu.bakasu.domain.model.toImportedEntryLines
@@ -413,7 +414,8 @@ fun SuSFSAddPage(
                 panelLabel = stringResource(AppR.string.wear_operations),
                 confirmLabel = stringResource(AppR.string.wear_susfs_apply_save),
                 confirmIcon = Icons.Rounded.Save,
-                confirmEnabled = !busy && !readingFile && paths.isNotEmpty(),
+                confirmEnabled = !busy && !readingFile && paths.isNotEmpty() &&
+                    (type != SusKstatType.Statically || staticValues.all(::isStaticKstatValue)),
                 onConfirm = saveEntries,
             ) { spec ->
                 item { PageHeader(spec, stringResource(route.titleResource)) }
@@ -480,6 +482,7 @@ fun SuSFSAddPage(
                             { staticValues = staticValues.toMutableList().also { values -> values[index] = it } },
                             icon = Icons.Rounded.Storage,
                             placeholder = default,
+                            errorHint = if (isStaticKstatValue(staticValues[index])) null else stringResource(R.string.script_param_invalid),
                         )
                     }
                 }

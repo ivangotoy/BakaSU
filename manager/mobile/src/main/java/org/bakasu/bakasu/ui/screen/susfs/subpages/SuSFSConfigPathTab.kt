@@ -20,7 +20,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.bakasu.bakasu.R
 import org.bakasu.bakasu.domain.model.SusPathItem
@@ -35,6 +37,7 @@ import org.bakasu.bakasu.ui.screen.susfs.component.susfsEntryList
 import org.bakasu.bakasu.ui.screen.susfs.component.toImportedEntryLines
 import org.bakasu.bakasu.ui.util.LocalSnackbarHost
 import org.bakasu.bakasu.ui.util.showReplacingSnackbar
+import org.bakasu.bakasu.ui.util.showSnackbarOrToast
 import org.bakasu.bakasu.ui.viewmodel.SuSFSUiAction
 import org.bakasu.bakasu.ui.viewmodel.SuSFSViewModel
 import org.bakasu.bakasu.ui.viewmodel.awaitSuSFSBoolean
@@ -50,6 +53,7 @@ fun SusPathTab(
 ) {
     val configHelper = koinViewModel<SuSFSViewModel>()
     val snackbarHost = LocalSnackbarHost.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var entries by remember { mutableStateOf<Set<SusPathItem>>(emptySet()) }
@@ -136,26 +140,22 @@ fun SusPathTab(
         onConfirm = {
             val paths = manualPath.text.toString().toImportedEntryLines()
             if (paths.isEmpty()) return@ManualAddDialog
-            scope.launch {
+            // The type can be changed while the entries are being added.
+            val loop = selectedSubtype == subtypeLoop
+            configHelper.importScope.launch {
                 isLoading = true
                 var snackbarMessage: String? = null
-                var successCount = 0
-                var failCount = 0
-                paths.forEach { path ->
-                    val ok = awaitSuSFSBoolean(configHelper) { reply ->
+                val successCount = configHelper.importAll(scope, paths) { path ->
+                    awaitSuSFSBoolean(configHelper) { reply ->
                         SuSFSUiAction.AddSusPath(
                             path = path,
-                            loop = selectedSubtype == subtypeLoop,
+                            loop = loop,
                             reply = reply,
                         )
                     }
-                    if (ok) {
-                        successCount++
-                    } else {
-                        failCount++
-                    }
                 }
-                if (successCount > 0) {
+                val failCount = paths.size - successCount
+                if (successCount > 0 && scope.isActive) {
                     entries = awaitSuSFSConfig(configHelper) { reply ->
                         SuSFSUiAction.Refresh(reply)
                     }?.sus_path.orEmpty()
@@ -173,7 +173,7 @@ fun SusPathTab(
                     }
                 }
                 isLoading = false
-                snackbarMessage?.let { snackbarHost.showReplacingSnackbar(it) }
+                snackbarMessage?.let { snackbarHost.showSnackbarOrToast(scope, context, it) }
             }
         },
         formContent = {

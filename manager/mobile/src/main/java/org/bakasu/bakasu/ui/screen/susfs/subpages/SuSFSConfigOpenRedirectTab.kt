@@ -158,10 +158,12 @@ fun OpenRedirectTab(
             if (target.isEmpty() || redirected.isEmpty()) return@ManualAddDialog
             scope.launch {
                 isLoading = true
-                val ok = awaitSuSFSBoolean(configHelper) { reply ->
-                    SuSFSUiAction.AddOpenRedirect(target, redirected, manualUidScheme, reply)
+                val added = configHelper.importAll(scope, listOf(target)) {
+                    awaitSuSFSBoolean(configHelper) { reply ->
+                        SuSFSUiAction.AddOpenRedirect(target, redirected, manualUidScheme, reply)
+                    }
                 }
-                if (ok) {
+                if (added == 1) {
                     entries = awaitSuSFSConfig(configHelper) { reply ->
                         SuSFSUiAction.Refresh(reply)
                     }?.open_redirect.orEmpty()
