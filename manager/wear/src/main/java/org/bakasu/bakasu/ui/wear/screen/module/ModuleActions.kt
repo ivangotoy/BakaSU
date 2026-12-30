@@ -25,6 +25,7 @@ import androidx.navigation3.runtime.NavKey
 import androidx.wear.compose.foundation.LocalScreenIsActive
 import androidx.wear.compose.material3.ButtonDefaults
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.launch
 import org.bakasu.bakasu.R
 import org.bakasu.bakasu.domain.model.CatalogModule
@@ -163,7 +164,7 @@ fun ModuleChangelogPage(module: InstalledModule?, onBack: () -> Unit) {
 }
 
 @Composable
-fun ExecuteModulePage(moduleId: String, onBack: () -> Unit, onCompleted: () -> Unit) {
+fun ExecuteModulePage(moduleId: String, requests: ReceiveChannel<String>, onBack: () -> Unit, onCompleted: () -> Unit) {
     val viewModel = koinViewModel<ExecuteModuleActionViewModel>(parameters = { parametersOf(moduleId) })
     val state by viewModel.state.collectAsStateWithLifecycle()
     var successful by rememberSaveable { mutableStateOf<Boolean?>(null) }
@@ -183,6 +184,13 @@ fun ExecuteModulePage(moduleId: String, onBack: () -> Unit, onCompleted: () -> U
 
                 is ExecuteModuleActionUiEvent.Error -> result = failed
             }
+        }
+    }
+    LaunchedEffect(viewModel) {
+        for (id in requests) {
+            if (id != moduleId || viewModel.state.value.running) continue
+            successful = null
+            viewModel.dispatch(ExecuteModuleActionUiAction.Execute)
         }
     }
     val lines = remember(state.output) { state.output.toLogLines() }
@@ -277,7 +285,7 @@ internal fun EntryProviderScope<NavKey>.moduleEntries(
     }
     entry<Route.ModuleAction> { route ->
         val moduleViewModel = koinActivityViewModel<ModuleViewModel>()
-        ExecuteModulePage(route.id, navigator::back) { moduleViewModel.dispatch(ModuleUiAction.Refresh()) }
+        ExecuteModulePage(route.id, navigator.actionRequests, navigator::back) { moduleViewModel.dispatch(ModuleUiAction.Refresh()) }
     }
     entry<Route.ModuleUpdate> { route ->
         val moduleViewModel = installedModulesViewModel()
