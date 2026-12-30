@@ -1,4 +1,8 @@
-use std::path::PathBuf;
+use std::{
+    ffi::OsString,
+    os::{fd::AsFd, unix::fs::FileTypeExt},
+    path::PathBuf,
+};
 
 use android_logger::Config;
 use anyhow::{Context, Ok, Result};
@@ -586,6 +590,36 @@ enum Initrc {
     Refresh,
 }
 
+/// In `module config set <key> <value>` clap takes a value like "-5" or "-h" for an option:
+/// such a value goes behind a "--" at the end. "--temp", "-t" and "--stdin" stay options.
+fn move_dash_value(mut args: Vec<OsString>) -> Vec<OsString> {
+    if args.get(1).is_none_or(|a| a != "module") || args.get(2).is_none_or(|a| a != "config") {
+        return args;
+    }
+    let Some(set) = args.iter().position(|a| a == "set") else {
+        return args;
+    };
+
+    let dash = |i: usize| args[i].as_encoded_bytes().starts_with(b"-");
+    let mut words = (set + 1..args.len())
+        .filter(|&i| args[i] != "--temp" && args[i] != "-t" && args[i] != "--stdin");
+    if let (Some(key), Some(value)) = (words.next(), words.next())
+        && !dash(key)
+        && dash(value)
+        && args[value] != "--"
+    {
+        let value = args.remove(value);
+        args.extend(["--".into(), value]);
+    }
+    args
+}
+
+/// `/dev/null` or a terminal: nobody gave this command an input.
+fn stdin_is_device() -> Result<bool> {
+    let stdin = std::fs::File::from(std::io::stdin().as_fd().try_clone_to_owned()?);
+    Ok(stdin.metadata()?.file_type().is_char_device())
+}
+
 #[allow(clippy::similar_names)]
 pub fn run() -> Result<()> {
     android_logger::init_once(
@@ -612,7 +646,7 @@ pub fn run() -> Result<()> {
         return crate::android::susfs::cli::run_from_args(&all_args);
     }
 
-    let cli = Args::parse();
+    let cli = Args::parse_from(move_dash_value(std::env::args_os().collect()));
 
     log::info!("command: {:?}", cli.command);
 
@@ -691,6 +725,19 @@ pub fn run() -> Result<()> {
                                     std::io::stdin()
                                         .read_to_string(&mut buffer)
                                         .context("Failed to read from stdin")?;
+                                    // `set <key> -t` without input: "-t" was meant as the value.
+                                    // An empty pipe or file is input: an empty value
+                                    if buffer.is_empty()
+                                        && !stdin
+                                        && stdin_is_device()?
+                                        && std::env::args_os()
+                                            .next_back()
+                                            .is_some_and(|a| a == "-t")
+                                    {
+                                        anyhow::bail!(
+                                            "No value on stdin. To save '-t' as the value, put '--' before it"
+                                        );
+                                    }
                                     buffer
                                 }
                             };
