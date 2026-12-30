@@ -32,4 +32,19 @@ class PendingPermissionRequestTest {
 
         assertEquals(listOf("second"), ran)
     }
+
+    // the system answers an interrupted request with an empty result: the request hears it as it is,
+    // and does not run again with the answer of a later one
+    @Test
+    fun anInterruptedRequestIsAnsweredWithTheEmptyResult() {
+        val pending = PendingPermissionRequest()
+        val results = mutableListOf<Pair<String, Map<String, Boolean>>>()
+        pending.start { results += "first" to it }
+
+        pending.finish(emptyMap())
+        pending.start { results += "second" to it }
+        pending.finish(granted)
+
+        assertEquals(listOf("first" to emptyMap(), "second" to granted), results)
+    }
 }

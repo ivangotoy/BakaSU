@@ -98,7 +98,7 @@ class ModuleCatalogRepository(
         }
     }
 
-    suspend fun refresh(sourceUrl: String? = null, force: Boolean = true): ModuleCatalogResult<List<CatalogModule>> {
+    suspend fun refresh(sourceUrl: String? = null, force: Boolean = true, forceNetwork: Boolean = force): ModuleCatalogResult<List<CatalogModule>> {
         val targets = stateMutex.withLock {
             val sources = mutableSources.value.filter {
                 (sourceUrl == null || it.url == sourceUrl) &&
@@ -127,7 +127,7 @@ class ModuleCatalogRepository(
                                 mutableRefreshingSources.value = mutableRefreshingSources.value + url
                                 SourceRequest(source, sourceGenerations[url] ?: 0)
                             }
-                            val result = attempt { loadSource(request.source, forceNetwork = force && device == ManagerDevice.WEAR) }
+                            val result = attempt { loadSource(request.source, forceNetwork = forceNetwork) }
                             stateMutex.withLock commit@{
                                 val current = mutableSources.value.firstOrNull { it.url == url } ?: return@commit false
                                 if ((sourceGenerations[url] ?: 0) != request.generation) return@commit false
@@ -248,7 +248,8 @@ class ModuleCatalogRepository(
         if (mutableSources.value.none { it.url == url }) {
             return ModuleCatalogResult.Failure(ModuleCatalogFailure.NotFound)
         }
-        val refreshed = refresh(url)
+        // Opening a module is no pull: on the phone a cached answer that is still fresh will do.
+        val refreshed = refresh(url, forceNetwork = device == ManagerDevice.WEAR)
         return find()?.let { ModuleCatalogResult.Success(it) } ?: when (refreshed) {
             is ModuleCatalogResult.Failure -> refreshed
             is ModuleCatalogResult.Success -> ModuleCatalogResult.Failure(ModuleCatalogFailure.NotFound)
