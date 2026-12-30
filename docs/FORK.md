@@ -84,6 +84,9 @@ the repository:
   `MANAGER_CERT_SHA256` in `.forgejo/manager-ci.sh`), or is larger than the 1024 bytes the
   kernel modules of earlier releases accept.
 
+Upstream's tags whose name has other characters than `A-Z a-z 0-9 . _ + -` are left out of the build
+(the log names them): the version of the build comes from the tags and gets into its command lines.
+
 ## Behaviour that differs from upstream
 
 - `ksud soft-reboot` refuses while a module install is running (exit status non-zero, message

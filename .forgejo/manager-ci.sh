@@ -300,6 +300,13 @@ if [ "$MODE" = prepare-user ]; then
     log "checking $UPSTREAM_URL $UPSTREAM_BRANCH"
     git fetch -q --no-tags "$UPSTREAM_URL" "+refs/heads/$UPSTREAM_BRANCH:refs/ci/upstream" "+refs/tags/*:refs/tags/*"
     UP_SHA="$(git rev-parse refs/ci/upstream)"
+    # the builds put the version into their command lines: no tag with other characters than versions
+    # have, neither in its name nor in the one inside an annotated tag (git describe prints that one)
+    git for-each-ref --format='%(refname:strip=2) %(tag)' refs/tags | while IFS= read -r t; do
+        [[ "$t" =~ ^[A-Za-z0-9._+-]+\ [A-Za-z0-9._+-]*$ ]] && continue
+        log "dropping upstream's tag ${t%% *}: its name has other characters than A-Z a-z 0-9 . _ + -"
+        git update-ref -d "refs/tags/${t%% *}"
+    done
     # fork release tags (<version>-ciN) must never become the next versionName
     git tag -l '*-ci[0-9]*' | xargs -r git tag -d >/dev/null
     # upstream code is shipped only after it was merged and reviewed in main: no merge here
@@ -406,6 +413,11 @@ if [ "$MODE" = build ]; then
     need_sign_settings
     # the signing secrets stay shell variables of this root shell: no child inherits them
     export -n SIGN_KEYSTORE_B64 SIGN_KEY_ALIAS SIGN_STORE_PASSWORD SIGN_KEY_PASSWORD
+    # the runner makes its command files writable for everybody and gives what they hold to the next
+    # step, which has the release token: only root writes them from here on
+    for v in GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STATE GITHUB_STEP_SUMMARY; do
+        [ ! -f "${!v:-}" ] || chmod 0600 "${!v}" || die "cannot close $v to the build user"
+    done
     # the signed APK goes next to the workdir, in a directory the build user does not own
     JOB="$(pwd)" SIGNED="$(pwd)/signed"
     case "$SIGNED/" in "$WORK"/*) die "run build mode from outside $WORK" ;; esac
