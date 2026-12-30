@@ -188,9 +188,8 @@ fun ExecuteModulePage(moduleId: String, requests: ReceiveChannel<String>, onBack
     }
     LaunchedEffect(viewModel) {
         for (id in requests) {
-            val state = viewModel.state.value
-            // the script of a run that ended with the app may still be at work
-            if (id != moduleId || state.running || state.interrupted) continue
+            // ksud refuses a second start while the script of an earlier run is still at work
+            if (id != moduleId || viewModel.state.value.running) continue
             successful = null
             viewModel.dispatch(ExecuteModuleActionUiAction.Execute)
         }
