@@ -26,6 +26,7 @@ internal class NativeDocument private constructor(
             }
             val body = Jsoup.parseBodyFragment(html).body()
             body.select("script,style,iframe,object,embed,form,textarea,select,button,math,audio,video,canvas,template,applet,noscript,dialog").remove()
+            if (isMarkdown) addHeadingIds(body)
             val blocks = documentBlocks(body.childNodes())
             val layout = DocumentLayout()
             blocks.forEachIndexed { index, block ->
@@ -140,6 +141,20 @@ private class DocumentLayout {
         val destination = DocumentDestination(element, blockIndex, disclosures, anchorAtItemStart)
         if (id.isNotEmpty()) anchors.putIfAbsent(id, destination)
         if (name.isNotEmpty()) anchors.putIfAbsent(name, destination)
+    }
+}
+
+private val headingPunctuation = Regex("[^\\p{L}\\p{M}\\p{Nd}\\p{Pc} \\-]")
+
+/** The anchors GitHub gives headings. The prefix, also GitHub's, lets an id written in the document win. */
+private fun addHeadingIds(body: Element) {
+    val counts = mutableMapOf<String, Int>()
+    for (heading in body.select("h1,h2,h3,h4,h5,h6")) {
+        val anchor = heading.wholeText().lowercase().replace(headingPunctuation, "").replace(' ', '-')
+        val count = counts.getOrDefault(anchor, 0)
+        counts[anchor] = count + 1
+        if (anchor.isEmpty() || heading.id().isNotEmpty()) continue
+        heading.attr("id", if (count == 0) "user-content-$anchor" else "user-content-$anchor-$count")
     }
 }
 
