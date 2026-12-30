@@ -86,32 +86,8 @@ fun LanguageSelectionDialog(
         onDismiss()
     } else {
         val supportedLocales = remember {
-            val locales = mutableListOf<java.util.Locale>()
-            locales.add(java.util.Locale.ROOT)
-            // what a language without a translation shows
-            val defaultConfig = android.content.res.Configuration()
-            defaultConfig.setLocale(java.util.Locale.ENGLISH)
-            val defaultString = context.createConfigurationContext(defaultConfig).getString(R.string.settings_language)
-
-            supportedAppLocales.forEach { locale ->
-                try {
-                    val config = android.content.res.Configuration()
-                    config.setLocale(locale)
-                    val localizedContext = context.createConfigurationContext(config)
-                    val testString = localizedContext.getString(R.string.settings_language)
-
-                    if (testString != defaultString || locale.language == "en") {
-                        locales.add(locale)
-                    }
-                } catch (_: Exception) {
-                }
-            }
-
-            val sortedLocales = locales.drop(1).sortedBy { it.getDisplayName(it) }
-            mutableListOf<java.util.Locale>().apply {
-                add(locales.first())
-                addAll(sortedLocales)
-            }
+            // each has texts of its own, some only a part
+            listOf(java.util.Locale.ROOT) + supportedAppLocales.sortedBy { it.getDisplayName(it) }
         }
 
         val allOptions = supportedLocales.map { locale ->
