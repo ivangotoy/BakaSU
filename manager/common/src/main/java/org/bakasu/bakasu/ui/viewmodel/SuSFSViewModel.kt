@@ -154,13 +154,12 @@ class SuSFSViewModel(
 
     /** Adds all [items], returns how many were added. [pageScope] is the scope of the page that asks. */
     suspend fun <T> importAll(pageScope: CoroutineScope, items: List<T>, add: suspend (T) -> Boolean): Int {
-        // a single add waits for no import, only for a restore asked for before it: that would delete it
-        val isImport = items.size > 1
-        replaceMutex.withLock { if (isImport) runningImports.update { it + 1 } }
+        // adds run beside each other; only a restore asked for before them comes first: it would delete them
+        replaceMutex.withLock { runningAdds.update { it + 1 } }
         val added = try {
             items.count { add(it) }
         } finally {
-            if (isImport) runningImports.update { it - 1 }
+            runningAdds.update { it - 1 }
         }
         if (!pageScope.isActive) mutableImportsEnded.tryEmit(Unit)
         return added
@@ -355,15 +354,15 @@ class SuSFSViewModel(
 
     // for all view models: an import goes on in the one of a page that was left
     private companion object {
-        val runningImports = MutableStateFlow(0)
+        val runningAdds = MutableStateFlow(0)
 
-        // held while the config is replaced: an import begins before or after it
+        // held while the config is replaced: an add begins before or after it
         val replaceMutex = Mutex()
         val mutableImportsEnded = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
-        // waits for the imports that run: their remaining entries would end up in the new config
+        // waits for the adds that run: their remaining entries would end up in the new config
         suspend fun <T> replaceConfig(replace: suspend () -> T): T = replaceMutex.withLock {
-            runningImports.first { it == 0 }
+            runningAdds.first { it == 0 }
             replace()
         }
     }

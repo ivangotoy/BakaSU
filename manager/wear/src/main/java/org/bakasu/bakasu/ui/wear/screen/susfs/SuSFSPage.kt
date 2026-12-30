@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -34,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.bakasu.bakasu.R
@@ -169,7 +171,13 @@ fun SuSFSPage(onBack: () -> Unit) {
 
     FeedbackEffect(result) { result = null }
     ActivityResumeEffect(viewModel) { refresh() }
-    LaunchedEffect(viewModel) { viewModel.importsEnded.collect { refresh() } }
+    LaunchedEffect(viewModel) {
+        viewModel.importsEnded.collect {
+            // an add that waited for a restore is still at work then, and reads nothing when it fails
+            snapshotFlow { busy || refreshing }.first { !it }
+            refresh()
+        }
+    }
     LaunchedEffect(viewModel) {
         viewModel.events.collect { if (it is SuSFSUiEvent.Error) result = it.message.ifBlank { failed } }
     }
