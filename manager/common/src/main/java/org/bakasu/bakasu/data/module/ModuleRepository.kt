@@ -31,6 +31,13 @@ class ModuleRepository(
     private val device: ManagerDevice,
 ) {
     private val refreshMutex = Mutex()
+
+    // one update check at a time: a late answer must not replace a newer one
+    private val updateCheckMutex = Mutex()
+
+    // dirIds whose update check is still due; changed under refreshMutex only
+    @Volatile
+    private var uncheckedModules = emptySet<String>()
     private val mutableInstalledModules = MutableStateFlow(InstalledModulesState())
     val installedModules: StateFlow<InstalledModulesState> =
         mutableInstalledModules.asStateFlow()
@@ -38,17 +45,18 @@ class ModuleRepository(
     suspend fun refreshInstalledModules(
         manual: Boolean,
         checkUpdates: Boolean,
-    ): Result<Boolean> = refreshMutex.withLock {
-        withContext(Dispatchers.IO) {
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        val pendingChecks = mutableListOf<InstalledModule>()
+        refreshMutex.withLock {
             mutableInstalledModules.update { it.copy(refreshing = true) }
             runCatching {
                 val previous = mutableInstalledModules.value.modules.associateBy { it.dirId }
-                val pendingChecks = mutableListOf<InstalledModule>()
                 val modules = parseModules(ksuCliRepository.listModules()).map { module ->
                     if (module.remove || module.updateJson.isBlank()) return@map module
                     val old = previous[module.dirId]?.takeIf { it.id == module.id && it.updateJson == module.updateJson }
                     val changed = old == null || old.remove || old.versionCode != module.versionCode || old.update != module.update
-                    if (checkUpdates && (manual || changed)) pendingChecks += module
+                    if (changed || (checkUpdates && manual)) uncheckedModules += module.dirId
+                    if (checkUpdates && module.dirId in uncheckedModules) pendingChecks += module
 
                     val knownUpdate = old?.moduleUpdate?.takeIf { it.versionCode > module.versionCode }
                     if (knownUpdate == null) module else module.copy(moduleUpdate = knownUpdate)
@@ -72,27 +80,39 @@ class ModuleRepository(
                     hasMagisk = ksuCliRepository.hasMagisk(),
                     metaModuleStatus = getMetaModuleStatus(),
                 )
-
-                if (pendingChecks.isEmpty() || !networkStatusRepository.isAvailable()) return@runCatching false
+            }.onFailure {
+                mutableInstalledModules.update { current -> current.copy(refreshing = false) }
+            }
+        }.mapCatching {
+            updateCheckMutex.withLock {
+                // an earlier check may have finished while this one waited
+                val dueChecks = pendingChecks.filter { manual || it.dirId in uncheckedModules }
+                if (dueChecks.isEmpty() || !networkStatusRepository.isAvailable()) return@mapCatching false
 
                 val updateResults = coroutineScope {
-                    pendingChecks.map { module ->
+                    dueChecks.map { module ->
                         async {
-                            module.dirId to checkUpdate(module.updateJson, module.versionCode)
+                            Triple(module.dirId, module.updateJson, module.versionCode) to
+                                checkUpdate(module.updateJson, module.versionCode, forceNetwork = manual)
                         }
                     }.awaitAll().toMap()
                 }
-                mutableInstalledModules.update { current ->
-                    current.copy(
-                        modules = current.modules.map { module ->
-                            val result = updateResults[module.dirId] ?: return@map module
-                            if (result.isSuccess) module.copy(moduleUpdate = result.getOrNull()) else module
-                        },
-                    )
+                refreshMutex.withLock {
+                    mutableInstalledModules.update { current ->
+                        current.copy(
+                            modules = current.modules.map { module ->
+                                val result = updateResults[Triple(module.dirId, module.updateJson, module.versionCode)]
+                                if (result == null || module.remove) return@map module
+                                // not due again: a grant brings a manual refresh, a denial must not ask each time
+                                if (result.isSuccess || result.exceptionOrNull() is LocalNetworkPermissionRequiredException) {
+                                    uncheckedModules -= module.dirId
+                                }
+                                if (result.isSuccess) module.copy(moduleUpdate = result.getOrNull()) else module
+                            },
+                        )
+                    }
                 }
                 updateResults.values.any { it.exceptionOrNull() is LocalNetworkPermissionRequiredException }
-            }.onFailure {
-                mutableInstalledModules.update { current -> current.copy(refreshing = false) }
             }
         }
     }
@@ -122,8 +142,11 @@ class ModuleRepository(
     }
 
     suspend fun setModuleEnabled(moduleId: String, enabled: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching { check(ksuCliRepository.toggleModule(moduleId, enabled)) }
-            .onSuccess { updateCachedEnabled(moduleId, enabled) }
+        // not during a refresh: the list it has read would bring the old position back
+        refreshMutex.withLock {
+            runCatching { check(ksuCliRepository.toggleModule(moduleId, enabled)) }
+                .onSuccess { updateCachedEnabled(moduleId, enabled) }
+        }
     }
 
     suspend fun setModuleRemoved(moduleId: String, removed: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
@@ -141,9 +164,14 @@ class ModuleRepository(
     suspend fun checkUpdate(
         url: String,
         currentVersionCode: Int,
+        forceNetwork: Boolean,
     ): Result<ModuleUpdateMetadata?> {
         if (url.isBlank()) return Result.success(null)
-        return networkRequestRepository.fetch(url, detectLocalNetworkPermission = device == ManagerDevice.MOBILE).mapCatching { body ->
+        return networkRequestRepository.fetch(
+            url,
+            forceNetwork = forceNetwork,
+            detectLocalNetworkPermission = device == ManagerDevice.MOBILE,
+        ).mapCatching { body ->
             val json = JSONObject(body)
             val onlineVersionCode = json.optInt("versionCode")
             val zipUrl = json.optString("zipUrl")
