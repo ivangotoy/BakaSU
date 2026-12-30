@@ -831,8 +831,9 @@ pub fn live_patch(policy: &str) -> Result<()> {
 }
 
 pub fn apply_file<P: AsRef<Path>>(path: P) -> Result<()> {
-    let input = std::fs::read_to_string(path)?;
-    live_patch(&input)
+    // a comment may be in another encoding
+    let input = std::fs::read(path)?;
+    live_patch(&String::from_utf8_lossy(&input))
 }
 
 pub fn check_rule(policy: &str) -> Result<()> {
@@ -844,4 +845,52 @@ pub fn check_rule(policy: &str) -> Result<()> {
     };
     parse_sepolicy(policy.trim(), true)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{apply_file, check_rule};
+    use std::fs;
+
+    // no statement in these files, so nothing is sent to the driver
+
+    #[test]
+    fn comment_in_another_encoding_is_no_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let rules = dir.path().join("sepolicy.rule");
+        fs::write(&rules, b"# r\xe9glage\n\n# \xb2\xe2\n").unwrap();
+        assert!(apply_file(&rules).is_ok());
+    }
+
+    #[test]
+    fn file_without_statements_is_no_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let rules = dir.path().join("sepolicy.rule");
+        for text in [
+            "",
+            "\n \n",
+            "# only words\n",
+            "# r\u{e9}glage",
+            "not a rule\n",
+        ] {
+            fs::write(&rules, text).unwrap();
+            assert!(apply_file(&rules).is_ok(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn missing_file_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(apply_file(dir.path().join("sepolicy.rule")).is_err());
+    }
+
+    #[test]
+    fn check_refuses_what_apply_skips() {
+        let dir = tempfile::tempdir().unwrap();
+        let rules = dir.path().join("sepolicy.rule");
+        fs::write(&rules, "allow a b c d # words\nnot a rule\n").unwrap();
+        assert!(check_rule(rules.to_str().unwrap()).is_err());
+        fs::write(&rules, "allow a b c d # words\n").unwrap();
+        assert!(check_rule(rules.to_str().unwrap()).is_ok());
+    }
 }

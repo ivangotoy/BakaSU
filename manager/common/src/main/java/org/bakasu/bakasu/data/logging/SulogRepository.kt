@@ -81,7 +81,7 @@ class SulogRepository(
     suspend fun setEnabled(enabled: Boolean): Result<Unit> = ksuCliRepository.changeFeature {
         runCatching {
             check(ksuCliRepository.execKsud("feature set sulog ${if (enabled) 1 else 0}", true))
-            check(ksuCliRepository.execKsud("feature save", true))
+            check(ksuCliRepository.execKsud("feature save sulog", true))
         }
     }
 

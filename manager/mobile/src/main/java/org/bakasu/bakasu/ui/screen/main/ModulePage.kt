@@ -480,7 +480,7 @@ fun ModulePage(bottomPadding: Dp) {
                         )
                         Text(
                             text =
-                                if (uiState.search.isNotEmpty()) {
+                                uiState.loadError ?: if (uiState.search.isNotEmpty()) {
                                     stringResource(R.string.search_no_any_match)
                                 } else {
                                     stringResource(R.string.module_empty)

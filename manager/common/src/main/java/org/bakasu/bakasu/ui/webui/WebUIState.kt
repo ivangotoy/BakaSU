@@ -23,7 +23,6 @@ sealed class WebUIEvent {
     data class ShowAlert(val message: String, val result: JsResult) : WebUIEvent()
     data class ShowConfirm(val message: String, val result: JsResult) : WebUIEvent()
     data class ShowPrompt(val message: String, val defaultValue: String, val result: JsPromptResult) : WebUIEvent()
-    data class ShowFileChooser(val intent: Intent) : WebUIEvent()
 }
 
 class WebUIState(val isWearWebView: Boolean = false) {
@@ -43,6 +42,9 @@ class WebUIState(val isWearWebView: Boolean = false) {
     var isInsetsEnabled by mutableStateOf(false)
     var webCanGoBack by mutableStateOf(false)
     var filePathCallback: ValueCallback<Array<Uri>>? = null
+
+    // not a uiEvent: the page runs on behind the picker, and its questions must neither replace the request nor be wiped by the result
+    var fileChooserIntent by mutableStateOf<Intent?>(null)
 
     fun onAlertResult() {
         val event = uiEvent
@@ -78,7 +80,7 @@ class WebUIState(val isWearWebView: Boolean = false) {
     fun onFileChooserResult(uris: Array<Uri>?) {
         filePathCallback?.onReceiveValue(uris)
         filePathCallback = null
-        uiEvent = WebUIEvent.WebViewReady
+        fileChooserIntent = null
     }
 
     fun requestExit() {

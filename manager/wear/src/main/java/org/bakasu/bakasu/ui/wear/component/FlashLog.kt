@@ -84,7 +84,7 @@ fun rememberLogSaver(fileNamePrefix: String, content: () -> String): () -> Unit 
             scope.launch {
                 runCatching {
                     withContext(Dispatchers.IO) {
-                        checkNotNull(context.contentResolver.openOutputStream(uri)).use { it.write(text.toByteArray()) }
+                        checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(text.toByteArray()) }
                     }
                 }.onSuccess { result = saved }.onFailure { result = failed }
             }

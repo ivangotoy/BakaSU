@@ -54,6 +54,12 @@ class SettingsGroup<T : Any> internal constructor(
         }
         return next
     }
+
+    // unlike update, waits for the storage and keeps the old value if that fails
+    internal suspend fun save(next: T) {
+        repository.save(key, settingsJson.encodeToString(serializer, next))
+        synchronized(this) { cached = next }
+    }
 }
 
 class LegacyPreferences internal constructor(private val preferences: Preferences) {

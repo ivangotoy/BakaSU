@@ -208,15 +208,16 @@ class KsuCliRepository(context: Context) {
         valueLine.substringAfter("Value:").trim().toLongOrNull()
     }
 
-    // `feature save` stores the live value of every feature: one change at a time, and none stops half-way
+    // one change at a time, and none stops half-way
     suspend fun <T> changeFeature(block: suspend () -> T): T = featureLock.withLock {
         withContext(NonCancellable + Dispatchers.IO) { block() }
     }
 
-    // within changeFeature: a value that was not saved must not stay live, the next save would store it
-    suspend fun saveFeature(feature: String, set: (Boolean) -> Unit): Boolean {
-        if (execKsud("feature save", true)) return true
-        set(getFeaturePersistValue(feature) == 1L)
+    // within changeFeature: saves this feature only, su may be off just until the reboot.
+    // A value that was not saved must not stay live: back to the old one, or to the saved one
+    suspend fun saveFeature(feature: String, old: Boolean? = null, set: (Boolean) -> Unit): Boolean {
+        if (execKsud("feature save $feature", true)) return true
+        set(old ?: (getFeaturePersistValue(feature) == 1L))
         return false
     }
 
@@ -230,15 +231,16 @@ class KsuCliRepository(context: Context) {
     fun listModules(): String {
         val shell = getRootShell()
 
-        val out = shell.newJob()
-            .add("${getKsuDaemonPath()} module list").to(ArrayList(), null).exec().out
-        return out.joinToString("\n").ifBlank { "[]" }
+        val result = shell.newJob()
+            .add("${getKsuDaemonPath()} module list").to(ArrayList(), null).exec()
+        // ksud prints "[]" when there are no modules: no list is a failure
+        if (!result.isSuccess) throw IOException("ksud module list failed (exit ${result.code})")
+        return result.out.joinToString("\n")
     }
 
     fun getModuleCount(): Int {
-        val result = listModules()
         runCatching {
-            val array = JSONArray(result)
+            val array = JSONArray(listModules())
             return array.length()
         }.getOrElse { return 0 }
     }
@@ -275,13 +277,15 @@ class KsuCliRepository(context: Context) {
         onStdout: (String) -> Unit,
         onStderr: (String) -> Unit,
     ): Shell.Result {
-        val stdoutCallback: CallbackList<String?> = object : CallbackList<String?>() {
+        // not through the main thread: it may take the last lines only after exec() has returned
+        val direct = Executor { it.run() }
+        val stdoutCallback: CallbackList<String?> = object : CallbackList<String?>(direct, null) {
             override fun onAddElement(s: String?) {
                 onStdout(s ?: "")
             }
         }
 
-        val stderrCallback: CallbackList<String?> = object : CallbackList<String?>() {
+        val stderrCallback: CallbackList<String?> = object : CallbackList<String?>(direct, null) {
             override fun onAddElement(s: String?) {
                 onStderr(s ?: "")
             }
@@ -362,13 +366,14 @@ class KsuCliRepository(context: Context) {
         onStdout: (String) -> Unit,
         onStderr: (String) -> Unit,
     ): Boolean {
-        val stdoutCallback: CallbackList<String?> = object : CallbackList<String?>() {
+        val direct = Executor { it.run() }
+        val stdoutCallback: CallbackList<String?> = object : CallbackList<String?>(direct, null) {
             override fun onAddElement(s: String?) {
                 onStdout(s ?: "")
             }
         }
 
-        val stderrCallback: CallbackList<String?> = object : CallbackList<String?>() {
+        val stderrCallback: CallbackList<String?> = object : CallbackList<String?>(direct, null) {
             override fun onAddElement(s: String?) {
                 onStderr(s ?: "")
             }
@@ -682,24 +687,24 @@ class KsuCliRepository(context: Context) {
         .exec().out
         .joinToString("\n")
 
-    fun forceStopApp(packageName: String) {
+    fun forceStopApp(packageName: String, userId: Int) {
         val shell = getRootShell()
-        val result = shell.newJob().add("am force-stop $packageName").exec()
-        Log.i(TAG, "force stop $packageName result: $result")
+        val result = shell.newJob().add("am force-stop --user $userId $packageName").exec()
+        Log.i(TAG, "force stop $packageName of user $userId result: $result")
     }
 
-    fun launchApp(packageName: String) {
+    fun launchApp(packageName: String, userId: Int) {
         val shell = getRootShell()
         val result =
             shell.newJob()
-                .add("cmd package resolve-activity --brief $packageName | tail -n 1 | xargs cmd activity start-activity -n")
+                .add("cmd package resolve-activity --user $userId --brief $packageName | tail -n 1 | xargs cmd activity start-activity --user $userId -n")
                 .exec()
-        Log.i(TAG, "launch $packageName result: $result")
+        Log.i(TAG, "launch $packageName of user $userId result: $result")
     }
 
-    fun restartApp(packageName: String) {
-        forceStopApp(packageName)
-        launchApp(packageName)
+    fun restartApp(packageName: String, userId: Int) {
+        forceStopApp(packageName, userId)
+        launchApp(packageName, userId)
     }
 
     fun getMetaModuleImplement(): String {

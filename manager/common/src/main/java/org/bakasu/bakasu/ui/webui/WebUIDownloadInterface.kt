@@ -65,6 +65,7 @@ class WebUIDownloadInterface(private val state: WebUIState) {
             currentWebView.context.startActivity(Intent(Intent.ACTION_VIEW, uri))
         }.onFailure { throwable ->
             Log.e(TAG, "Failed to open ${urlForLog(url)}", throwable)
+            postToast(currentWebView.context.getString(R.string.external_link_open_failed))
         }
     }
 
@@ -196,6 +197,20 @@ class WebUIDownloadInterface(private val state: WebUIState) {
     fun cancelChunkedDownload(downloadId: String) {
         BlobDownloadHandler.cancelDownload(downloadId)
         blobSessions.remove(downloadId)
+    }
+
+    /** A download failed in the page, before [save] or [completeChunkedDownload] took it over. */
+    @JavascriptInterface
+    fun reportFailure(fileName: String?) {
+        val context = webView?.context ?: return
+        val displayName = sanitizeWebUIDownloadFileName(fileName)
+        val notificationManager = context.getSystemService(NotificationManager::class.java)
+        ensureNotificationChannel(notificationManager, context)
+        notificationManager.notify(
+            WEBUI_NOTIFICATION_ID_BASE + idCounter.incrementAndGet(),
+            buildFailureNotification(context, displayName),
+        )
+        postToast(context.getString(R.string.download_failed_content, displayName))
     }
 
     fun destroy() {
