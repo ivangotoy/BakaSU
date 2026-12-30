@@ -84,7 +84,7 @@ fn check(module_id: &str, is_metamodule: bool, request: &Request) -> Result<Opti
 }
 
 /// Move the live module dir out of the way. Running processes and existing mounts may still
-/// reference it, so it is only deleted on the next boot.
+/// reference it after a hot install, which leaves it to the next boot to delete.
 pub(crate) fn stash(live_dir: &Path, module_id: &str) -> Result<PathBuf> {
     ensure_dir_exists(defs::HOT_INSTALL_TRASH_DIR)?;
     let nanos = SystemTime::now()
@@ -187,8 +187,8 @@ pub fn apply(module_id: &str, is_metamodule: bool, request: &Request) -> bool {
     true
 }
 
-/// Drop module dirs replaced by hot installs during the previous boot. The trash is renamed
-/// first and deleted in the background so a large one does not hold up boot.
+/// Drop the module dirs that hot installs, updates and removals left in the trash. The trash is
+/// renamed first and deleted in the background so a large one does not hold up boot.
 pub fn clean_trash() {
     let trash = Path::new(defs::HOT_INSTALL_TRASH_DIR);
     if !trash.exists() {

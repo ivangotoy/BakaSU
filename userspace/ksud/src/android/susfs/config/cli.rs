@@ -18,7 +18,8 @@ pub enum ConfigCommand {
     ListAll,
     /// Print the complete persisted configuration as backup JSON.
     Backup,
-    /// Restore a backup, or restore defaults when no path is supplied.
+    /// Restore a backup, or restore defaults when no path is supplied. Values no start could apply
+    /// are left out and printed.
     Restore {
         /// Path to a JSON backup. Omit to restore the default configuration.
         path: Option<PathBuf>,
@@ -209,7 +210,7 @@ pub fn run(command: ConfigCommand) -> Result<()> {
                 eprintln!("Not restored, no start could apply it: {why:#}");
             }
             config.save()?;
-            // A restored config may change `enabled`; bring the ksu_susfs hard
+            // A restored config may change `enabled`; bring the ksu_susfs
             // link back in sync with the new state.
             crate::assets::reconcile_susfs_link()
         }

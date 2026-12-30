@@ -215,7 +215,7 @@ enum BootInfo {
     /// show auto-selected boot partition name
     DefaultPartition,
 
-    /// list available partitions for current or OTA toggled slot
+    /// list available partitions for the current slot
     AvailablePartitions,
 
     /// show slot suffix for current or OTA toggled slot
@@ -256,7 +256,7 @@ enum Debug {
 
     /// Extract an embedded binary to a specified path
     ExtractBinary {
-        /// binary name (e.g. busybox, resetprop, bootctl)
+        /// binary name (e.g. busybox, bootctl)
         name: String,
         /// destination file path
         path: PathBuf,
