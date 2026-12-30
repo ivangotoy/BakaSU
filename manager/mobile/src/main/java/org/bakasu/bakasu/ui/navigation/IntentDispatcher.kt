@@ -62,7 +62,13 @@ fun IntentDispatcher(intentChannel: ReceiveChannel<Intent>) {
             }
         },
         onDismiss = {
-            if (openedForZip) activity?.finish() else pendingZipFiles = emptyList()
+            if (openedForZip) {
+                activity?.finish()
+            } else {
+                pendingZipFiles = emptyList()
+                // answered: a later install in this window is not the other app's
+                activity?.intent = Intent(Intent.ACTION_MAIN)
+            }
         },
     )
 
