@@ -15,6 +15,10 @@ class RefreshInstalledModulesUseCase(private val repository: ModuleRepository) {
     suspend operator fun invoke(manual: Boolean, checkUpdates: Boolean): Result<Boolean> = repository.refreshInstalledModules(manual, checkUpdates)
 }
 
+class GetMetaModuleStatusUseCase(private val repository: ModuleRepository) {
+    suspend operator fun invoke() = repository.getMetaModuleStatus()
+}
+
 class CalculateInstalledModuleSizeUseCase(private val repository: ModuleRepository) {
     suspend operator fun invoke(moduleId: String) = repository.calculateInstalledModuleSize(moduleId)
 }

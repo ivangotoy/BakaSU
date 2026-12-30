@@ -52,10 +52,11 @@ data class FlashUiState(
     val output: String = "",
     val showReboot: Boolean = false,
     val exitCode: Int? = null,
+    val moduleNeedsMount: Boolean = false,
 )
 
 sealed interface FlashUiAction {
-    data class Start(val operation: FlashOperation) : FlashUiAction
+    data class Start(val operation: FlashOperation, val reattach: Boolean = false) : FlashUiAction
     data class SetStatus(val status: FlashingStatus) : FlashUiAction
     data class ResetModules(val totalModules: Int) : FlashUiAction
     data class UpdateModule(
@@ -113,7 +114,7 @@ class FlashViewModel(
                             exitCode = null,
                         )
                     }
-                    useCase(action.operation).collect { update ->
+                    useCase(action.operation, action.reattach).collect { update ->
                         when (update) {
                             is FlashOperationUpdate.Output -> {
                                 mutableState.update {
@@ -146,6 +147,7 @@ class FlashViewModel(
                                         },
                                         showReboot = update.showReboot,
                                         exitCode = update.code,
+                                        moduleNeedsMount = moduleNeedsMount,
                                     )
                                 }
                                 mutableEvents.emit(

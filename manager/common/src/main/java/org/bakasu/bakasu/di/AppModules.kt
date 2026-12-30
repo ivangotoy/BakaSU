@@ -95,6 +95,7 @@ import org.bakasu.bakasu.domain.usecase.GetKernelFeatureSettingsUseCase
 import org.bakasu.bakasu.domain.usecase.GetKernelStatusUseCase
 import org.bakasu.bakasu.domain.usecase.GetLastScriptRunUseCase
 import org.bakasu.bakasu.domain.usecase.GetManagerRuntimeInfoUseCase
+import org.bakasu.bakasu.domain.usecase.GetMetaModuleStatusUseCase
 import org.bakasu.bakasu.domain.usecase.GetModuleReadmeUseCase
 import org.bakasu.bakasu.domain.usecase.GetModuleReleaseDetailsUseCase
 import org.bakasu.bakasu.domain.usecase.GetModuleUpdateChangelogUseCase
@@ -410,6 +411,7 @@ val useCaseModule = module {
     factoryOf(::ExtractModuleIdUseCase)
     factoryOf(::ObserveInstalledModulesUseCase)
     factoryOf(::RefreshInstalledModulesUseCase)
+    factoryOf(::GetMetaModuleStatusUseCase)
     factoryOf(::CalculateInstalledModuleSizeUseCase)
     factoryOf(::UpdateCachedModuleEnabledUseCase)
     factoryOf(::ExecuteModuleActionUseCase)

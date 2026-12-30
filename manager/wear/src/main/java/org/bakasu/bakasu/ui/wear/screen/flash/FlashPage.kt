@@ -19,6 +19,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.bakasu.bakasu.R
 import org.bakasu.bakasu.domain.model.FlashOperation
+import org.bakasu.bakasu.domain.model.MetaModuleStatus
+import org.bakasu.bakasu.domain.usecase.GetMetaModuleStatusUseCase
 import org.bakasu.bakasu.domain.usecase.IsLateLoadModeUseCase
 import org.bakasu.bakasu.domain.usecase.IsModuleUriAccessibleUseCase
 import org.bakasu.bakasu.domain.usecase.TakeModuleUriPermissionUseCase
@@ -30,6 +32,7 @@ import org.bakasu.bakasu.ui.wear.component.ActionButton
 import org.bakasu.bakasu.ui.wear.component.Chip
 import org.bakasu.bakasu.ui.wear.component.FlashStatus
 import org.bakasu.bakasu.ui.wear.component.LogPage
+import org.bakasu.bakasu.ui.wear.component.MessageDialog
 import org.bakasu.bakasu.ui.wear.component.PageHeader
 import org.bakasu.bakasu.ui.wear.component.ScreenList
 import org.bakasu.bakasu.ui.wear.component.SectionHeader
@@ -56,12 +59,19 @@ fun FlashPage(operation: FlashOperation, onBack: () -> Unit, onInstalled: () -> 
     val viewModel = koinViewModel<FlashViewModel>()
     val isUriAccessible = koinInject<IsModuleUriAccessibleUseCase>()
     val takeUriPermission = koinInject<TakeModuleUriPermissionUseCase>()
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    val getMetaModuleStatus = koinInject<GetMetaModuleStatusUseCase>()
+    val current by viewModel.state.collectAsStateWithLifecycle()
     var fileError by rememberSaveable { mutableStateOf(false) }
     var started by rememberSaveable { mutableStateOf(false) }
+    // result of the run, kept across process death: the view model and the run are gone then
+    var exitCode by rememberSaveable { mutableStateOf<Int?>(null) }
+    var showReboot by rememberSaveable { mutableStateOf(false) }
+    var warnOfMount by rememberSaveable { mutableStateOf(false) }
+    val state = if (current.exitCode == null) current.copy(exitCode = exitCode, showReboot = showReboot) else current
 
     LaunchedEffect(Unit) {
-        if (started) return@LaunchedEffect
+        if (fileError || state.exitCode != null) return@LaunchedEffect
+        val reattach = started
         started = true
         val uri = (operation as? FlashOperation.Module)?.uri
         val accessible = uri == null || withContext(Dispatchers.IO) {
@@ -70,16 +80,27 @@ fun FlashPage(operation: FlashOperation, onBack: () -> Unit, onInstalled: () -> 
             }.getOrDefault(false)
         }
         if (accessible) {
-            viewModel.dispatch(FlashUiAction.Start(operation))
+            viewModel.dispatch(FlashUiAction.Start(operation, reattach))
         } else {
             fileError = true
         }
     }
-    LaunchedEffect(state.exitCode) { if (state.exitCode == 0) onInstalled() }
+    LaunchedEffect(state.exitCode) {
+        if (state.exitCode == 0) onInstalled()
+        if (state.exitCode == null || exitCode != null) return@LaunchedEffect
+        warnOfMount = state.moduleNeedsMount && getMetaModuleStatus() != MetaModuleStatus.ACTIVE
+        showReboot = state.showReboot
+        exitCode = state.exitCode
+    }
 
     FlashPage(operation, state, fileError, onBack) {
         viewModel.dispatch(FlashUiAction.Reboot(allowSoftReboot = operation is FlashOperation.Module))
     }
+    MessageDialog(
+        message = stringResource(R.string.warning_of_meta_module_summary).takeIf { warnOfMount },
+        title = stringResource(R.string.warning_of_meta_module_title),
+        onDismiss = { warnOfMount = false },
+    )
 }
 
 @Composable
