@@ -21,7 +21,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.bakasu.bakasu.R
 import org.bakasu.bakasu.domain.model.OpenRedirectItem
@@ -37,6 +39,7 @@ import org.bakasu.bakasu.ui.screen.susfs.component.SuSFSDescriptionCard
 import org.bakasu.bakasu.ui.screen.susfs.component.susfsEntryList
 import org.bakasu.bakasu.ui.util.LocalSnackbarHost
 import org.bakasu.bakasu.ui.util.showReplacingSnackbar
+import org.bakasu.bakasu.ui.util.showSnackbarOrToast
 import org.bakasu.bakasu.ui.viewmodel.SuSFSUiAction
 import org.bakasu.bakasu.ui.viewmodel.SuSFSViewModel
 import org.bakasu.bakasu.ui.viewmodel.awaitSuSFSBoolean
@@ -52,6 +55,7 @@ fun OpenRedirectTab(
 ) {
     val configHelper = koinViewModel<SuSFSViewModel>()
     val snackbarHost = LocalSnackbarHost.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var entries by remember { mutableStateOf<Set<OpenRedirectItem>>(emptySet()) }
@@ -156,22 +160,25 @@ fun OpenRedirectTab(
             val target = manualTarget.text.toString().trim()
             val redirected = manualRedirected.text.toString().trim()
             if (target.isEmpty() || redirected.isEmpty()) return@ManualAddDialog
-            scope.launch {
+            // closing the dialog resets it, and the add may still wait for a restore then
+            val uidScheme = manualUidScheme
+            configHelper.importScope.launch {
                 isLoading = true
                 val added = configHelper.importAll(scope, listOf(target)) {
                     awaitSuSFSBoolean(configHelper) { reply ->
-                        SuSFSUiAction.AddOpenRedirect(target, redirected, manualUidScheme, reply)
+                        SuSFSUiAction.AddOpenRedirect(target, redirected, uidScheme, reply)
                     }
                 }
                 if (added == 1) {
-                    entries = awaitSuSFSConfig(configHelper) { reply ->
-                        SuSFSUiAction.Refresh(reply)
-                    }?.open_redirect.orEmpty()
+                    if (scope.isActive) {
+                        entries = awaitSuSFSConfig(configHelper) { reply ->
+                            SuSFSUiAction.Refresh(reply)
+                        }?.open_redirect.orEmpty()
+                    }
                     showManualAdd = false
-                } else {
-                    snackbarHost.showReplacingSnackbar(operationFailedMsg)
                 }
                 isLoading = false
+                if (added != 1) snackbarHost.showSnackbarOrToast(scope, context, operationFailedMsg)
             }
         },
         formContent = {
