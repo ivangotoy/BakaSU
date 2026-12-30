@@ -102,6 +102,9 @@ class FlashViewModel(
     var runLogStart = 0
     private var operationJob: Job? = null
 
+    // no run was asked for yet: a page rebuilt meanwhile starts it, after the app was ended none is started again
+    var openingFile = false
+
     fun dispatch(action: FlashUiAction) {
         when (action) {
             is FlashUiAction.Start -> {

@@ -75,15 +75,17 @@ fun FlashPage(operation: FlashOperation, onBack: () -> Unit, onInstalled: () -> 
     LaunchedEffect(Unit) {
         if (fileError || state.exitCode != null) return@LaunchedEffect
         // a run that goes on needs its file no more
-        val reattach = started
+        val reattach = started && !viewModel.openingFile
+        started = true
+        viewModel.openingFile = !reattach
         val uri = (operation as? FlashOperation.Module)?.uri
         val accessible = uri == null || reattach || withContext(Dispatchers.IO) {
             runCatching {
                 isUriAccessible(uri).also { if (it) takeUriPermission(uri) }
             }.getOrDefault(false)
         }
+        viewModel.openingFile = false
         if (accessible) {
-            started = true
             viewModel.dispatch(FlashUiAction.Start(operation, reattach))
         } else {
             fileError = true
