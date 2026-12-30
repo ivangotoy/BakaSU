@@ -274,11 +274,13 @@ private class ConfirmDialogHandleImpl(
             coroutineScope: CoroutineScope,
             callback: ConfirmCallback,
             resultChannel: ReceiveChannel<ConfirmResult>,
-        ) = Saver<ConfirmDialogHandle, ConfirmDialogVisuals>(
+        ) = Saver<ConfirmDialogHandleImpl, ConfirmDialogVisuals>(
             save = {
-                it.visuals
+                // the coroutine that waits for this answer does not come back: saved without words, not shown again
+                if (it.awaitContinuation?.isActive == true) ConfirmDialogVisualsImpl.Empty else it.visuals
             },
             restore = {
+                if (it == ConfirmDialogVisualsImpl.Empty) visible.value = false
                 Log.d(TAG, "ConfirmDialog restore, visuals: $it")
                 ConfirmDialogHandleImpl(visible, coroutineScope, callback, it, resultChannel)
             },

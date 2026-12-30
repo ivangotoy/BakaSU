@@ -22,7 +22,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.bakasu.bakasu.R
 import org.bakasu.bakasu.ui.component.settings.SettingsJumpPageWidget
@@ -36,6 +38,7 @@ import org.bakasu.bakasu.ui.screen.susfs.component.susfsEntryList
 import org.bakasu.bakasu.ui.screen.susfs.component.toImportedEntryLines
 import org.bakasu.bakasu.ui.util.LocalSnackbarHost
 import org.bakasu.bakasu.ui.util.showReplacingSnackbar
+import org.bakasu.bakasu.ui.util.showSnackbarOrToast
 import org.bakasu.bakasu.ui.viewmodel.SuSFSUiAction
 import org.bakasu.bakasu.ui.viewmodel.SuSFSViewModel
 import org.bakasu.bakasu.ui.viewmodel.awaitSuSFSBoolean
@@ -51,6 +54,7 @@ fun SusMapTab(
 ) {
     val configHelper = koinViewModel<SuSFSViewModel>()
     val snackbarHost = LocalSnackbarHost.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var entries by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -139,7 +143,7 @@ fun SusMapTab(
         onConfirm = {
             val paths = manualPath.text.toString().toImportedEntryLines()
             if (paths.isEmpty()) return@ManualAddDialog
-            scope.launch {
+            configHelper.importScope.launch {
                 isLoading = true
                 var snackbarMessage: String? = null
                 var successCount = 0
@@ -154,7 +158,7 @@ fun SusMapTab(
                         failCount++
                     }
                 }
-                if (successCount > 0) {
+                if (successCount > 0 && scope.isActive) {
                     entries = awaitSuSFSConfig(configHelper) { reply ->
                         SuSFSUiAction.Refresh(reply)
                     }?.sus_map.orEmpty()
@@ -172,7 +176,7 @@ fun SusMapTab(
                     }
                 }
                 isLoading = false
-                snackbarMessage?.let { snackbarHost.showReplacingSnackbar(it) }
+                snackbarMessage?.let { snackbarHost.showSnackbarOrToast(scope, context, it) }
             }
         },
         formContent = {

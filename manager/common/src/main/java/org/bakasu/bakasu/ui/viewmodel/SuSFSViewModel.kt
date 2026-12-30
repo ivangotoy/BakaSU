@@ -3,6 +3,9 @@ package org.bakasu.bakasu.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -137,6 +140,10 @@ sealed interface SuSFSUiEvent {
 class SuSFSViewModel(
     private val configUseCase: SuSFSConfigUseCase,
 ) : ViewModel() {
+    // an import goes on to its end when its page is left and this view model is cleared.
+    // Not immediate: a reply is completed before the change is in the state, the import must not go on in between.
+    val importScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
     private val mutableState = MutableStateFlow(SuSFSUiState())
     private val mutableEvents = MutableSharedFlow<SuSFSUiEvent>(extraBufferCapacity = 1)
 
@@ -172,7 +179,7 @@ class SuSFSViewModel(
                 executeStatusInfo(action.reply, action.forceRefresh)
             }
 
-            is SuSFSUiAction.AddSusPath -> viewModelScope.launch {
+            is SuSFSUiAction.AddSusPath -> importScope.launch(Dispatchers.Main.immediate) {
                 executeBoolean(action.reply) {
                     if (action.loop) {
                         configUseCase.addSusPathLoop(action.path)
@@ -192,7 +199,7 @@ class SuSFSViewModel(
                     }
             }
 
-            is SuSFSUiAction.AddSusKstat -> viewModelScope.launch {
+            is SuSFSUiAction.AddSusKstat -> importScope.launch(Dispatchers.Main.immediate) {
                 val values = action.values ?: SusKstatStatically(
                     null, null, null, null, null, null,
                     null, null, null, null, null, null,
@@ -255,7 +262,7 @@ class SuSFSViewModel(
                     .ifSaved { it.copy(cmdline_or_bootconfig = action.path) }
             }
 
-            is SuSFSUiAction.AddOpenRedirect -> viewModelScope.launch {
+            is SuSFSUiAction.AddOpenRedirect -> importScope.launch(Dispatchers.Main.immediate) {
                 executeBoolean(action.reply) {
                     configUseCase.addOpenRedirect(
                         action.targetPath,
@@ -277,7 +284,7 @@ class SuSFSViewModel(
                     }
             }
 
-            is SuSFSUiAction.AddSusMap -> viewModelScope.launch {
+            is SuSFSUiAction.AddSusMap -> importScope.launch(Dispatchers.Main.immediate) {
                 executeBoolean(action.reply) { configUseCase.addSusMap(action.path) }
                     .ifSaved { it.copy(sus_map = it.sus_map + action.path) }
             }
@@ -323,7 +330,7 @@ class SuSFSViewModel(
     }
 
     private fun runOperation(refresh: Boolean, reply: SuSFSCommandReply?) {
-        viewModelScope.launch {
+        importScope.launch(Dispatchers.Main.immediate) {
             mutableState.value = mutableState.value.copy(
                 isLoading = !refresh,
                 isRefreshing = refresh,
