@@ -13,8 +13,8 @@ class ModuleUtils {
         const val TAG = "ModuleUtils"
     }
 
-    // the marks of a script stay, those of an emoji (U+FE0F, U+20E3) go with it
-    private val notInNames = Regex("[^\\p{L}\\p{Mn}\\p{Mc}\\p{N}\\s\\-_.@()]|[\\uFE00-\\uFE0F]")
+    // the marks of a script stay, those of an emoji (U+FE0E, U+FE0F, U+20E3) go with it
+    private val notInNames = Regex("[^\\p{L}\\p{M}\\p{N}\\s\\-_.@()]|[\\uFE0E\\uFE0F\\u20E3]")
 
     /**
      * Extracts the module name from a module ZIP file.
