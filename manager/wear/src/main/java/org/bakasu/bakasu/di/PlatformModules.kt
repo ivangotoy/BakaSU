@@ -16,7 +16,6 @@ import org.bakasu.bakasu.domain.UpdatePreferenceUseCase
 import org.bakasu.bakasu.domain.model.ManagerDevice
 import org.bakasu.bakasu.domain.usecase.FindModuleUpdateSourceUseCase
 import org.bakasu.bakasu.domain.usecase.ResolveInstalledModuleIconUseCase
-import org.bakasu.bakasu.ui.MainActivity
 import org.bakasu.bakasu.ui.theme.SharedThemeConfig
 import org.bakasu.bakasu.ui.viewmodel.DownloadsViewModel
 import org.bakasu.bakasu.ui.viewmodel.FileViewModel
@@ -34,7 +33,7 @@ import org.koin.dsl.module
 
 private val platformCoreModule = module {
     single { ManagerDevice.WEAR }
-    single { BridgeIntents { context -> Intent(context, MainActivity::class.java) } }
+    single { BridgeIntents { context -> Intent().setClassName(context, "org.bakasu.bakasu.ui.BridgeActivityAlias") } }
 }
 
 private val platformRepositoryModule = module {

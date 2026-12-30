@@ -45,7 +45,11 @@ fun IntentDispatcher(
 
                 is LaunchAction.InstallKernel -> navigator.open(Route.Ak3Install(action.zipFileInfo.uri.toString()))
 
-                is LaunchAction.ExecuteAction -> navigator.open(Route.ModuleAction(action.moduleId))
+                is LaunchAction.ExecuteAction -> {
+                    val page = Route.ModuleAction(action.moduleId)
+                    if (navigator.top == page) navigator.actionRequests.trySend(action.moduleId)
+                    navigator.open(page)
+                }
 
                 is LaunchAction.OpenWebUI -> context.startActivity(WebUIActivity.intent(context, action.moduleId))
 

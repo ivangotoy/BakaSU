@@ -11,6 +11,7 @@ import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavEntryDecorator
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
+import kotlinx.coroutines.channels.Channel
 import org.bakasu.bakasu.domain.model.HomeDashboardState
 
 class Navigator(
@@ -26,6 +27,9 @@ class Navigator(
     fun ClearSearchOnPop(route: Route, reset: () -> Unit) {
         SideEffect { searchResets[route.toString()] = reset }
     }
+
+    // modules whose action a shortcut asks for while its page is on top: that page shows an earlier run
+    val actionRequests = Channel<String>(Channel.CONFLATED)
 
     var searchSubmission: SearchSubmission? = null
     var searchInputVisit by mutableIntStateOf(0)

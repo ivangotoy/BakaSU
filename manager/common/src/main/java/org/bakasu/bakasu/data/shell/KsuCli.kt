@@ -49,6 +49,9 @@ class KsuCliRepository(context: Context) {
     private var rootShell: Shell? = null
     private var globalMountShell: Shell? = null
 
+    // CallbackList hands lines to the main thread by default: the last ones then come after exec() has returned
+    private val direct = Executor { it.run() }
+
     private fun getNativeLibraryPath(name: String): String {
         val library = File(nativeLibraryDir, System.mapLibraryName(name))
         require(library.isFile) {
@@ -277,8 +280,6 @@ class KsuCliRepository(context: Context) {
         onStdout: (String) -> Unit,
         onStderr: (String) -> Unit,
     ): Shell.Result {
-        // not through the main thread: it may take the last lines only after exec() has returned
-        val direct = Executor { it.run() }
         val stdoutCallback: CallbackList<String?> = object : CallbackList<String?>(direct, null) {
             override fun onAddElement(s: String?) {
                 onStdout(s ?: "")
@@ -366,7 +367,6 @@ class KsuCliRepository(context: Context) {
         onStdout: (String) -> Unit,
         onStderr: (String) -> Unit,
     ): Boolean {
-        val direct = Executor { it.run() }
         val stdoutCallback: CallbackList<String?> = object : CallbackList<String?>(direct, null) {
             override fun onAddElement(s: String?) {
                 onStdout(s ?: "")
@@ -392,7 +392,6 @@ class KsuCliRepository(context: Context) {
     /** A dedicated shell keeps the script out of the manager's command stream. */
     fun runOneshotScript(command: String, onStdout: (String) -> Unit, onStderr: (String) -> Unit): Int = withNewRootShell(globalMnt = true) {
         check(isRoot) { "Root access is unavailable" }
-        val direct = Executor { it.run() }
         val stdout = object : CallbackList<String?>(direct, null) {
             override fun onAddElement(s: String?) = onStdout(s.orEmpty())
         }
