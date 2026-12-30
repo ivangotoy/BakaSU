@@ -152,7 +152,12 @@ class ModuleReleaseRepository(
                     }
                     result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
                     mutex.withLock {
-                        cache.put(key, Cached(result, SystemClock.elapsedRealtime() + if (result.isSuccess) 30 * 60_000 else 60_000))
+                        val now = SystemClock.elapsedRealtime()
+                        // a retry that fails, offline for example, does not take away a good answer that still holds
+                        val kept = cache.get(key)?.takeIf { it.result.isSuccess && it.expiresAt > now }
+                        if (result.isSuccess || kept == null) {
+                            cache.put(key, Cached(result, now + if (result.isSuccess) 30 * 60_000 else 60_000))
+                        }
                     }
                     result
                 } finally {
