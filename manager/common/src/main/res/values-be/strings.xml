@@ -529,7 +529,7 @@
     <string name="susfs_backup_import_success">Канфігурацыя паспяхова імпартавана</string>
     <string name="susfs_backup_export_failed">Не ўдалося экспартаваць канфігурацыю</string>
     <string name="susfs_backup_import_failed">Не атрымалася імпартаваць канфігурацыю</string>
-    <string name="susfs_backup_import_left_out">Гэтыя значэнні не імпартаваны, бо іх немагчыма прымяніць</string>
+    <string name="susfs_backup_import_left_out">Гэтыя значэнні не імпартаваны</string>
     <string name="susfs_backup_import_confirm_title">Пацвердзіць імпарт</string>
     <string name="susfs_backup_import_confirm_message">Гэта перазапіша бягучую канфігурацыю SuSFS. Працягнуць?</string>
     <string name="susfs_backup_import_label">Імпарт</string>

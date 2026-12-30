@@ -19,7 +19,8 @@ pub enum ConfigCommand {
     /// Print the complete persisted configuration as backup JSON.
     Backup,
     /// Restore a backup, or restore defaults when no path is supplied. Paths and unames no
-    /// start could apply are left out and printed; a bad app name refuses the restore.
+    /// start could apply, and open redirects to files that not only root can change, are left out
+    /// and printed; a bad app name refuses the restore.
     Restore {
         /// Path to a JSON backup. Omit to restore the default configuration.
         path: Option<PathBuf>,
@@ -207,7 +208,7 @@ pub fn run(command: ConfigCommand) -> Result<()> {
                     .with_context(|| format!("{field} in the restored config"))?;
             }
             for why in config.drop_unusable() {
-                eprintln!("Not restored, no start could apply it: {why:#}");
+                eprintln!("Not restored: {why:#}");
             }
             config.save()?;
             // A restored config may change `enabled`; bring the ksu_susfs

@@ -503,7 +503,7 @@
     <string name="susfs_backup_import_success">Конфигурация успешно импортирована</string>
     <string name="susfs_backup_export_failed">Не удалось экспортировать конфигурацию</string>
     <string name="susfs_backup_import_failed">Не удалось импортировать конфигурацию</string>
-    <string name="susfs_backup_import_left_out">Эти значения не импортированы, так как их невозможно применить</string>
+    <string name="susfs_backup_import_left_out">Эти значения не импортированы</string>
     <string name="susfs_backup_import_confirm_title">Подтвердить импорт</string>
     <string name="susfs_backup_import_confirm_message">Это перезапишет текущую конфигурацию SuSFS. Продолжить?</string>
     <string name="susfs_backup_import_label">Импорт</string>

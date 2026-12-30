@@ -460,7 +460,7 @@
     <string name="susfs_backup_import_success">Impor konfigurasi berhasil</string>
     <string name="susfs_backup_export_failed">Gagal mengekspor konfigurasi</string>
     <string name="susfs_backup_import_failed">Gagal mengimpor konfigurasi</string>
-    <string name="susfs_backup_import_left_out">Nilai ini tidak diimpor karena tidak dapat diterapkan</string>
+    <string name="susfs_backup_import_left_out">Nilai ini tidak diimpor</string>
     <string name="susfs_backup_import_confirm_title">Konfirmasi Impor</string>
     <string name="susfs_backup_import_confirm_message">Ini akan menimpa konfigurasi SuSFS saat ini. Lanjutkan?</string>
     <string name="dynamic_manager_clear_config_summary">Nonaktifkan konfigurasi manajer dinamis</string>

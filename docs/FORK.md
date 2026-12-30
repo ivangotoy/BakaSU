@@ -123,9 +123,11 @@ Upstream's tags whose name has other characters than `A-Z a-z 0-9 . _ + -` are l
   matches.
 - `ksud susfs config` refuses a relative path, and settings that no start could apply (a too long
   path, a too long uname). `ksud susfs config restore` leaves such paths and unames out and prints
-  them; a relative path that exists from `/` is kept as an absolute one. A SUSFS config file that
-  cannot be read is reported by these commands and only `restore` replaces it; a start then uses
-  the defaults.
+  them; a relative path that exists from `/` is kept as an absolute one. It also leaves out open
+  redirects to a file that not only root can change, that is missing outside `/data/adb`, or that
+  lies in `/proc`, `/sys` or `/mnt`, and saves the others without links; `open_redirect add` takes
+  any file. A SUSFS config file that cannot be read is reported by these commands and only `restore`
+  replaces it; a start then uses the defaults.
 - `su` finds the program also after an option with its value attached (`su -g1000 <user>
   <program>`), and takes arguments that are not valid UTF-8.
 - `ksud unload` tries for up to 2 seconds to remove the kernel module and ends with status 1 when
