@@ -84,6 +84,9 @@ the repository:
   `MANAGER_CERT_SHA256` in `.forgejo/manager-ci.sh`), or is larger than the 1024 bytes the
   kernel modules of earlier releases accept.
 
+Upstream's tags whose name has other characters than `A-Z a-z 0-9 . _ + -` are left out of the build
+(the log names them): the version of the build comes from the tags and gets into its command lines.
+
 ## Behaviour that differs from upstream
 
 - `ksud soft-reboot` refuses while a module install is running (exit status non-zero, message
@@ -127,18 +130,26 @@ the repository:
   <program>`), and takes arguments that are not valid UTF-8.
 - `ksud unload` tries for up to 2 seconds to remove the kernel module and ends with status 1 when
   it is still loaded.
+- While the jailbreak (`ksud late-load --magica`) runs, its root adb listens on the phone itself only,
+  on Android 11 and newer; adbd of older versions listens on the network as well.
 - With an unusable retention value the root log is still written and no log is removed; upstream
   writes none then. Logs dated by a clock that was not set yet count as logs of the day they are
   found.
 - In the kernel: names of blocked modules match with a dash or an underscore, a root grant changed
   after the start has completed is on the disk at once, and manager certificates up to 4096 bytes
-  are accepted.
+  are accepted. An APK in which Android would not look for a v2 signature (the central directory does
+  not end at the end record, or a ZIP64 locator stands before it) is never a manager; `ksud` finds no
+  signature in it either.
+- An app with a restricted root profile gets the capabilities of the profile and no others. With the
+  manual or SuSFS hook, `su` also gets `CAP_DAC_READ_SEARCH` for the start of `ksud`.
 - The manager's own update check is off, and the two switches for it in the settings (manager
   updates, beta updates) do not turn it on: fork releases are signed with another key than
   upstream's.
 - The manager counts an APK signed with the fork key above as official, so a fork release
   does not show the "not the official manager" warning on the home page. Upstream's key counts
   as before; the kernel's registered dynamic manager counts too, which it does not upstream.
+- A module or script zip that the manager has downloaded is refused when the file in `Download` was
+  changed since. Launch and Restart start one activity of the app and pass nothing else on.
 
 ## Tests of the pipeline
 

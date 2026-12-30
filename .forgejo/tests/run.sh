@@ -278,6 +278,10 @@ git clone -q "$W/origin.git" "$W/job/b1"
 cat > "$W/b1-stub" <<EOF
 #!/usr/bin/env bash
 printf '%s\n' "\$1" >> "$W/logs/build-modes"
+# the runner's command files belong to root: the build user writes only what others may write
+for f in "$W"/act/*; do
+    [ -f "\$f" ] && [ \$(( 0\$(stat -c %a "\$f") & 2 )) != 0 ] && echo "BASH_ENV=\$1" >> "\$f"
+done
 mkdir -p .ci-out
 if [ "\$1" = prepare-user ]; then
     cat /proc/\$\$/environ > "$W/logs/build-env-prepare"
@@ -371,6 +375,16 @@ bmode b1-badpw FIXTURE_STORE_PW=other; b1p=$?
 check "build: signing failure fails the build, no signed APK, passwords not logged" \
     '[ "$b1p" != 0 ] && grep -q "apksigner sign failed" "$W/logs/b1-badpw" && [ ! -e "$W/job/signed/manager.apk" ] \
      && ! grep -qF -e "$STORE_PW" -e "$KEY_PW" "$W/logs/b1-badpw"'
+# a step of the runner: its command files, made with mode 0666 (one of them deleted, as a step may)
+mkdir -p "$W/act"
+for f in outputcmd.txt statecmd.txt pathcmd.txt envs.txt; do : > "$W/act/$f"; chmod 666 "$W/act/$f"; done
+bmode b1-runner GITHUB_OUTPUT="$W/act/outputcmd.txt" GITHUB_STATE="$W/act/statecmd.txt" GITHUB_PATH="$W/act/pathcmd.txt" \
+    GITHUB_ENV="$W/act/envs.txt" GITHUB_STEP_SUMMARY="$W/act/SUMMARY.md"; b1r=$?
+check "build: with the runner's command files the build goes through and signs" \
+    '[ "$b1r" = 0 ] && [ -f "$W/job/signed/manager.apk" ] && [ "$(ls "$W/act" | wc -l)" = 4 ]'
+check "build: the build user writes nothing into the runner's command files (variables of the next step)" \
+    '[ "$(tr "\n" " " < "$W/logs/build-modes")" = "prepare-user build-user " ] && [ -z "$(cat "$W"/act/*)" ]'
+rm -rf "$W/act"
 chmod u+w "$BT"
 bmode b1-rw; b1w=$?
 chmod a-w "$BT"
@@ -480,6 +494,35 @@ git clone -q "$W/b3" "$W/b6"
 b6=$?
 check "prepare-user: a registry file with another sha256 is refused and not cached" \
     '[ "$b6" != 0 ] && grep -q "sha256:$GOODL: sha256 differs" "$W/logs/b6" && [ ! -e "$W/dc-b6/$GOODL" ] && [ ! -e "$W/dc-b6/$GOODL.part" ]'
+
+echo "--- prepare-user: names of upstream's tags"
+# tagcase <name>: prepare-user of a copy of b3, then its version in a command line, as kernel/Kbuild does it
+printf 'V := $(shell git describe --abbrev=0 --tags)\nall: ; @: \\"$(V)\\"; echo "$(V)" > version\n' > "$W/describe.mk"
+tagcase() {
+    git clone -q --no-tags "$W/b3" "$W/$1"; rm -f "$W/tag-ran"
+    ( cd "$W" && env BASE_SHA="$B3" FAKE_GHCR="$W/ghcr" CI_DDK_CACHE="$W/dc-b3" bash "$W/ci-good.sh" prepare-user "$W/$1" ) \
+        > "$W/logs/$1" 2>&1 || return
+    MARK="$W/tag-ran" make -s -C "$W/$1" -f "$W/describe.mk" >> "$W/logs/$1" 2>&1
+}
+# uptag <ref name> [<name in the tag object>]: a tag on upstream main, which is merged in b3
+uptag() {
+    local o="$U1"
+    [ $# -lt 2 ] || o="$(printf 'object %s\ntype commit\ntag %s\ntagger F <f@example.com> 1 +0000\n\nm\n' "$U1" "$2" \
+        | git -C "$W/upstream.git" mktag)"
+    git -C "$W/upstream.git" update-ref "refs/tags/$1" "$o"
+}
+uptag 'v4.2.1$(id>$MARK)'; tagcase b13; b13=$?
+check "prepare-user: a command in the name of an upstream tag is not run by the build" \
+    '[ ! -e "$W/tag-ran" ] && { [ "$b13" != 0 ] || [ "$(cat "$W/b13/version")" = v4.2.0-rc3 ]; }'
+git -C "$W/upstream.git" update-ref -d 'refs/tags/v4.2.1$(id>$MARK)'
+uptag v4.2.1 'v4.2.1$(id>$MARK)'; tagcase b14; b14=$?
+check "prepare-user: nor one in the name inside an annotated tag, which git describe prints" \
+    '[ ! -e "$W/tag-ran" ] && { [ "$b14" != 0 ] || [ "$(cat "$W/b14/version")" = v4.2.0-rc3 ]; }'
+git -C "$W/upstream.git" update-ref -d refs/tags/v4.2.1
+uptag v1.0.0; uptag v4.2.1_a+b v4.2.1_a+b; tagcase b15; b15=$?
+check "prepare-user: other upstream tags stay, annotated ones too, and give the version" \
+    '[ "$b15" = 0 ] && [ "$(git -C "$W/b15" tag -l | tr "\n" " ")" = "v1.0.0 v4.2.0-rc3 v4.2.1_a+b " ] && [ "$(cat "$W/b15/version")" = v4.2.1_a+b ]'
+for t in v1.0.0 v4.2.1_a+b; do git -C "$W/upstream.git" update-ref -d "refs/tags/$t"; done
 
 echo "--- prepare-user: DDK pins against upstream's DDK workflows"
 ddkcase() { # ddkcase <name> <ddk_release> <kmi>...: prepare-user of b3 + workflows changed in one commit

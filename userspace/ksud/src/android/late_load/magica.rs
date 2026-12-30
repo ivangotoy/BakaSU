@@ -55,6 +55,7 @@ fn enable_adb_root(port: u16) -> Result<()> {
     let debuggable_context = format!("/dev/__properties__/{debuggable_context}");
     let adb_secure_context = format!("/dev/__properties__/{adb_secure_context}");
     let port_str = port.to_string();
+    let listen_addrs = format!("tcp:localhost:{port}");
 
     // chmod property files to writable
     exec_shell_commands(
@@ -101,6 +102,9 @@ fn enable_adb_root(port: u16) -> Result<()> {
             ("chmod", &["0444", &debuggable_context]),
             ("chmod", &["0444", &adb_secure_context]),
             ("setprop", &["service.adb.root", "1"]),
+            // adbd needs no key now: this phone only. Android 10 and older know just the port,
+            // newer ones ignore it when the addresses are set
+            ("setprop", &["service.adb.listen_addrs", &listen_addrs]),
             ("setprop", &["service.adb.tcp.port", &port_str]),
             ("setprop", &["ctl.restart", "adbd"]),
         ],
@@ -137,6 +141,10 @@ pub fn disable_adb_root() -> Result<()> {
         }
     }
 
+    info!("Restoring: resetprop --delete service.adb.listen_addrs");
+    // no rebuild: it lies in system_prop, an area that running processes hold pointers into
+    let _ = rp.delete("service.adb.listen_addrs");
+
     exec_shell_commands(&[("setprop", &["ctl.restart", "adbd"])], "Restoring")?;
 
     Ok(())
@@ -163,7 +171,7 @@ fn connect_to_device(port: u16) -> Result<ADBTcpDevice> {
 /// The parent's best-effort undo of enable_adb_root when the post-magica child never ran (it
 /// restores the props itself): property files writable, props restored, files read-only again.
 fn restore_adb_props() {
-    let files = ["ro.debuggable", "ro.adb.secure"]
+    let files = ["ro.debuggable", "ro.adb.secure", "service.adb.listen_addrs"]
         .map(|prop| sys_prop::get_context(prop).map(|ctx| format!("/dev/__properties__/{ctx}")));
     let mut paths = vec!["/dev/__properties__/properties_serial".to_string()];
     paths.extend(files.into_iter().flatten());

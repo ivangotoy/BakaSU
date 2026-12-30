@@ -48,8 +48,8 @@ data class PreparedScript(
 /** The page released the extraction while it was being prepared; nobody waits for the result. */
 class ReleasedException : IOException("Extraction released during preparation")
 
-/** The registry ZIP is not (or no longer) a verified download of the store. */
-class UnverifiedScriptException : IOException("Registry download is not verified")
+/** The ZIP is not (or no longer) the verified download. */
+class UnverifiedScriptException : IOException("Download is not verified")
 
 class ScriptRepository(
     private val context: Context,
@@ -127,8 +127,10 @@ class ScriptRepository(
             try {
                 val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Cannot open $uri")
                 // A local source has no verified size and may never end.
-                input.use { copyForInstall(if (expected == null) ScriptPackage.bounded(it, ScriptPackage.MAX_ZIP_BYTES) else it, zip, expected) }
+                // A download in the shared Download folder has its size and hash in the fragment.
+                input.use { copyForInstall(if (expected == null) ScriptPackage.bounded(it, ScriptPackage.MAX_ZIP_BYTES) else it, zip, expected ?: uri.fragment?.let(RegistryDownloadStore::expectedFromDirName)) }
             } catch (e: DownloadVerificationException) {
+                if (expected == null) throw UnverifiedScriptException()
                 // Corrupted or tampered after download: never keep it around for a retry.
                 uri.path?.let { RegistryDownloadStore.delete(storeRoot, File(it)) }
                 throw e

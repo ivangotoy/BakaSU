@@ -18,6 +18,7 @@ import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -216,7 +217,7 @@ class DownloadService : Service() {
                     }
                     // by file: numbers begin again after a restart, and two entries can have the same file
                     val uri = Uri.fromFile(file).toString()
-                    downloadRepository.downloads.value.values.filter { it.status == DownloadStatus.COMPLETED && it.resultUri == uri }
+                    downloadRepository.downloads.value.values.filter { it.status == DownloadStatus.COMPLETED && it.resultUri?.substringBefore('#') == uri }
                         .forEach { downloadRepository.removeRecord(it.id) }
                 }
             }
@@ -236,10 +237,11 @@ class DownloadService : Service() {
                 fileName,
             )
             try {
-                downloadUrlToTarget(id, url, target)
+                val received = downloadUrlToTarget(id, url, target)
                 ensureActive()
 
-                val uri = Uri.fromFile(target)
+                // other apps can write to this folder: the address says what the install must find in the file
+                val uri = Uri.fromFile(target).buildUpon().fragment(RegistryDownloadStore.dirNameFor(received)).build()
                 downloadRepository.markCompleted(id, uri.toString())
 
                 notificationManager.cancel(id)
@@ -412,13 +414,15 @@ class DownloadService : Service() {
         }
     }
 
-    private suspend fun downloadUrlToTarget(id: Int, url: String, target: File) {
+    /** Size and SHA-256 of the bytes as they came from the network, whatever [target] holds by now. */
+    private suspend fun downloadUrlToTarget(id: Int, url: String, target: File): ExpectedFile {
+        val digest = MessageDigest.getInstance("SHA-256")
         val call = httpClients.current().newCall(Request.Builder().url(url).build())
         activeCalls[id] = call
         var completed = false
         try {
             currentCoroutineContext().ensureActive()
-            call.execute().use { response ->
+            return call.execute().use { response ->
                 if (!response.isSuccessful) throw HttpStatusException(response.code)
                 val body = response.body
                 val total = body.contentLength()
@@ -433,6 +437,7 @@ class DownloadService : Service() {
                             val read = source.read(buffer)
                             if (read == -1) break
                             output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
                             copied += read
                             if (copied - reported >= PROGRESS_STEP_BYTES) {
                                 reported = copied
@@ -443,6 +448,8 @@ class DownloadService : Service() {
                         currentCoroutineContext().ensureActive()
                         reportProgress(id, target.name, percentOf(copied, total), copied, total)
                         completed = true
+                        // nothing received is no module: size 1 with the hash of nothing fits no file
+                        ExpectedFile(copied.coerceAtLeast(1L), digest.digest().joinToString("") { "%02x".format(it) })
                     }
                 }
             }
