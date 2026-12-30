@@ -15,7 +15,7 @@ use anyhow::{Context, Result, ensure};
 use log::{info, warn};
 
 use crate::{
-    android::module::{self, ModuleType::All, ScriptWait},
+    android::module::{self, ModuleType::All, ScriptWait, exec_script_with},
     assets, defs,
 };
 
@@ -228,7 +228,7 @@ fn check_metamodule_script(script_name: &str) -> Option<PathBuf> {
 }
 
 /// Execute metamodule's metauninstall.sh for a specific module
-pub fn exec_metauninstall_script(module_id: &str) -> Result<()> {
+pub fn exec_metauninstall_script(module_id: &str, wait: ScriptWait) -> Result<()> {
     let Some(metauninstall_path) = check_metamodule_script(defs::METAMODULE_METAUNINSTALL_SCRIPT)
     else {
         return Ok(());
@@ -236,34 +236,26 @@ pub fn exec_metauninstall_script(module_id: &str) -> Result<()> {
 
     info!("Executing metamodule metauninstall.sh for module: {module_id}");
 
-    let mut command = Command::new(assets::BUSYBOX_PATH);
-    command
-        .args(["sh", metauninstall_path.to_str().unwrap()])
-        .current_dir(metauninstall_path.parent().unwrap())
-        .envs(crate::android::module::get_common_script_envs(
-            get_metamodule_id().as_deref(),
+    let logs = if fs::exists(defs::METAMODULE_DEBUG)? {
+        let log = defs::METAMODULE_METAUNINSTALL_SCRIPT_LOG;
+        Some((
+            File::create(format!("{log}.out.log"))?,
+            File::create(format!("{log}.err.log"))?,
         ))
-        .env("MODULE_ID", module_id);
-    if fs::exists(defs::METAMODULE_DEBUG)? {
+    } else {
+        None
+    };
+    exec_script_with(&metauninstall_path, wait, |command| {
         command
-            .stdout(File::create(format!(
-                "{}.out.log",
-                defs::METAMODULE_METAUNINSTALL_SCRIPT_LOG
-            ))?)
-            .stderr(File::create(format!(
-                "{}.err.log",
-                defs::METAMODULE_METAUNINSTALL_SCRIPT_LOG
-            ))?);
-    }
-    let result = command.status()?;
-
-    ensure!(
-        result.success(),
-        "Metamodule metauninstall.sh failed for module {module_id}",
-    );
-
-    info!("Metamodule metauninstall.sh executed successfully for {module_id}");
-    Ok(())
+            .envs(crate::android::module::get_common_script_envs(
+                get_metamodule_id().as_deref(),
+            ))
+            .env("MODULE_ID", module_id);
+        if let Some((out, err)) = logs {
+            command.stdout(out).stderr(err);
+        }
+    })
+    .with_context(|| format!("Metamodule metauninstall.sh failed for module {module_id}"))
 }
 
 /// Execute metamodule mount script

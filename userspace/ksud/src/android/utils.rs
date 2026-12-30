@@ -367,7 +367,7 @@ pub fn uninstall(package_name: &str) -> Result<()> {
     if Path::new(defs::MODULE_DIR).exists() {
         println!("- Uninstall modules..");
         module::uninstall_all_modules()?;
-        module::prune_modules()?;
+        module::prune_modules(module::ScriptWait::Forever)?;
     }
     // restore first: the stock boot backup lives in WORKING_DIR
     println!("- Restore boot image..");

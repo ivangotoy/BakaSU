@@ -444,7 +444,7 @@ pub fn load_system_prop() -> Result<()> {
     Ok(())
 }
 
-pub fn prune_modules() -> Result<()> {
+pub fn prune_modules(wait: ScriptWait) -> Result<()> {
     foreach_module(All, |module| {
         if !module.join(defs::REMOVE_FILE_NAME).exists() {
             return Ok(());
@@ -464,14 +464,21 @@ pub fn prune_modules() -> Result<()> {
             if let Err(e) = metamodule::remove_symlink() {
                 warn!("Failed to remove metamodule symlink: {e}");
             }
-        } else if let Err(e) = metamodule::exec_metauninstall_script(module_id) {
+        } else if let Err(e) = metamodule::exec_metauninstall_script(module_id, wait) {
             warn!("Failed to exec metamodule uninstall for {module_id}: {e}");
         }
 
-        // Then execute module's own uninstall.sh
+        // Then execute module's own uninstall.sh. It runs only this once and its folder is moved
+        // below, so it gets some time even when other scripts used up the stage's
+        let script_wait = match wait {
+            ScriptWait::Until(deadline) => {
+                ScriptWait::Until(deadline.max(Instant::now() + defs::UNINSTALL_SCRIPT_MIN_TIME))
+            }
+            other => other,
+        };
         let uninstaller = module.join("uninstall.sh");
         if uninstaller.exists()
-            && let Err(e) = exec_script(uninstaller, ScriptWait::Forever)
+            && let Err(e) = exec_script(uninstaller, script_wait)
         {
             warn!("Failed to exec uninstaller: {e}");
         }
@@ -487,6 +494,12 @@ pub fn prune_modules() -> Result<()> {
             warn!("{e:#}, removing it in place");
             module.to_path_buf()
         });
+        // an uninstall script may still run in it when the deadline has passed: the next boot
+        // deletes what was moved aside
+        let timed_out = matches!(wait, ScriptWait::Until(deadline) if deadline <= Instant::now());
+        if timed_out && trash != module {
+            return Ok(());
+        }
         if let Err(e) = remove_dir_all(&trash) {
             warn!("Failed to remove {}: {e}", trash.display());
         }
