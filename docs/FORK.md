@@ -132,7 +132,9 @@ the repository:
   found.
 - In the kernel: names of blocked modules match with a dash or an underscore, a root grant changed
   after the start has completed is on the disk at once, and manager certificates up to 4096 bytes
-  are accepted.
+  are accepted. An APK in which Android would not look for a v2 signature (the central directory does
+  not end at the end record, or a ZIP64 locator stands before it) is never a manager; `ksud` finds no
+  signature in it either.
 - The manager's own update check is off, and the two switches for it in the settings (manager
   updates, beta updates) do not turn it on: fork releases are signed with another key than
   upstream's.

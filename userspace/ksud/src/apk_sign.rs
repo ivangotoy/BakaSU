@@ -34,11 +34,27 @@ pub fn get_apk_signature(apk: &str) -> Result<(u32, String)> {
         i += 1;
     }
 
-    f.seek(SeekFrom::Current(12))?;
+    // the kernel (kernel/manager/apk_sign.c) and Android take no v2 signature when a ZIP64 locator
+    // stands right before the end record or the central directory does not end at it
+    let eocd = f.stream_position()? - 4;
+    if let Some(locator) = eocd.checked_sub(20) {
+        f.seek(SeekFrom::Start(locator))?;
+        f.read_exact(&mut size4)?;
+        ensure!(&size4 != b"PK\x06\x07", "ZIP64 APK not supported");
+    }
+
+    f.seek(SeekFrom::Start(eocd + 12))?;
+    // size
+    f.read_exact(&mut size4)?;
+    let cd_size = u64::from(u32::from_le_bytes(size4));
     // offset
     f.read_exact(&mut size4)?;
     // central directory offset: the signing block (and its last pair) ends 0x18 bytes before it
     let cd_offset = u64::from(u32::from_le_bytes(size4));
+    ensure!(
+        cd_offset + cd_size == eocd,
+        "central directory does not end at its end record"
+    );
     let block_footer = cd_offset
         .checked_sub(0x18)
         .ok_or_else(|| anyhow::anyhow!("Can not found sig block"))?;
@@ -300,5 +316,83 @@ mod tests {
         entry.extend(name);
         let pairs = pair(0x7109_871a, &v2_value(&[1u8; 16]));
         assert!(sign_of(&build(&entry, &pairs, None)).is_err());
+    }
+
+    // Android looks for a v2 signature only when the central directory ends exactly at the end of
+    // central directory record and no ZIP64 locator stands right before that record
+
+    /// A v2 signed file with `directory` as its central directory, `gap` between that and the end
+    /// of central directory record, `size` in the record's size field and `comment` behind it.
+    fn apk_with_end(
+        cert: &[u8],
+        directory: &[u8],
+        gap: &[u8],
+        size: usize,
+        comment: &[u8],
+    ) -> tempfile::NamedTempFile {
+        let signed = build(&[], &pair(0x7109_871a, &v2_value(cert)), None);
+        let mut data = std::fs::read(signed.path()).unwrap();
+        let mut end = data.split_off(data.len() - 22);
+        end[12..16].copy_from_slice(&u32::try_from(size).unwrap().to_le_bytes());
+        end[20..22].copy_from_slice(&u16::try_from(comment.len()).unwrap().to_le_bytes());
+        for part in [directory, gap, &end, comment] {
+            data.extend(part);
+        }
+        let mut f = tempfile::NamedTempFile::new().unwrap();
+        f.write_all(&data).unwrap();
+        f
+    }
+
+    /// A ZIP64 end of central directory locator.
+    fn zip64_locator() -> Vec<u8> {
+        let mut v = b"PK\x06\x07".to_vec();
+        v.extend([0u8; 16]);
+        v
+    }
+
+    #[test]
+    fn accepts_a_directory_that_ends_at_the_end_record() {
+        let cert = [1u8; 16];
+        for comment in [0, 1, 20, 0xffff] {
+            let f = apk_with_end(&cert, &[b'd'; 60], &[], 60, &vec![b'c'; comment]);
+            let sign = sign_of(&f).unwrap();
+            assert_eq!(sign, (16, sha256::digest(&cert[..])), "comment {comment}");
+        }
+    }
+
+    #[test]
+    fn accepts_a_locator_signature_away_from_the_end_record() {
+        for back in [19, 21, 40] {
+            let mut directory = [b'd'; 60];
+            directory[60 - back..][..4].copy_from_slice(b"PK\x06\x07");
+            let f = apk_with_end(&[1u8; 16], &directory, &[], 60, &zip64_locator());
+            assert!(sign_of(&f).is_ok(), "{back} bytes before the end record");
+        }
+    }
+
+    #[test]
+    fn rejects_a_gap_before_the_end_record() {
+        for gap in [1, 4, 22] {
+            let f = apk_with_end(&[1u8; 16], &[b'd'; 60], &vec![0u8; gap], 60, &[]);
+            assert!(sign_of(&f).is_err(), "gap {gap}");
+        }
+    }
+
+    #[test]
+    fn rejects_a_wrong_directory_size() {
+        for size in [0, 59, 61] {
+            let f = apk_with_end(&[1u8; 16], &[b'd'; 60], &[], size, &[]);
+            assert!(sign_of(&f).is_err(), "size {size}");
+        }
+    }
+
+    #[test]
+    fn rejects_a_zip64_locator() {
+        let mut directory = vec![b'd'; 60];
+        directory.extend(zip64_locator());
+        for comment in [&b""[..], b"comment"] {
+            let f = apk_with_end(&[1u8; 16], &directory, &[], 80, comment);
+            assert!(sign_of(&f).is_err());
+        }
     }
 }
