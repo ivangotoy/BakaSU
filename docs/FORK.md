@@ -127,6 +127,8 @@ the repository:
   <program>`), and takes arguments that are not valid UTF-8.
 - `ksud unload` tries for up to 2 seconds to remove the kernel module and ends with status 1 when
   it is still loaded.
+- While the jailbreak (`ksud late-load --magica`) runs, its root adb listens on the phone itself only,
+  on Android 11 and newer; adbd of older versions listens on the network as well.
 - With an unusable retention value the root log is still written and no log is removed; upstream
   writes none then. Logs dated by a clock that was not set yet count as logs of the day they are
   found.
