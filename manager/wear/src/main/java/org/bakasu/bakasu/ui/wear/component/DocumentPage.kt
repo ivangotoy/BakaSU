@@ -15,14 +15,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.MaterialTheme
+import org.bakasu.bakasu.data.companion.isValidHandoff
 import org.bakasu.bakasu.domain.OpenExternalLinkUseCase
+import org.bakasu.bakasu.domain.model.BridgeAction
 import org.bakasu.bakasu.domain.model.ModuleReadme
 import org.bakasu.bakasu.ui.component.markdown.DocumentPalette
 import org.bakasu.bakasu.ui.component.markdown.LocalDocumentPalette
 import org.bakasu.bakasu.ui.component.markdown.LocalDocumentTextScale
 import org.bakasu.bakasu.ui.component.markdown.rememberDocumentContentState
+import org.bakasu.bakasu.ui.viewmodel.LinkViewModel
 import org.bakasu.bakasu.wear.R
 import org.koin.compose.koinInject
+import org.koin.compose.viewmodel.koinActivityViewModel
 
 @Composable
 fun DocumentPage(
@@ -37,11 +41,14 @@ fun DocumentPage(
     val listState = rememberTransformingLazyColumnState()
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
+    // LinkHost listens to the view model of the activity only.
+    val linkViewModel = koinActivityViewModel<LinkViewModel>()
     val openExternal = koinInject<OpenExternalLinkUseCase>()
     val failedMessage = stringResource(R.string.wear_browser_load_failed)
-    val uriHandler = remember(openExternal, context, failedMessage) {
+    val uriHandler = remember(linkViewModel, openExternal, context, failedMessage) {
         object : UriHandler {
             override fun openUri(uri: String) {
+                if (isValidHandoff(BridgeAction.LINK, uri)) return linkViewModel.open(uri)
                 openExternal(uri).onFailure {
                     makeText(context, failedMessage, LENGTH_SHORT).show()
                 }
