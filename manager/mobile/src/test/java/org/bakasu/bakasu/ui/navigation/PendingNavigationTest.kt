@@ -43,12 +43,36 @@ class PendingNavigationTest {
         assertEquals(1, pending.drain(listOf(Route.Main)).size)
     }
 
+    // downloads that complete while no container drains: each one opens, in the order they completed
+    @Test
+    fun differentRoutesKeepTheirOrder() {
+        val pending = PendingNavigation()
+        val routes = listOf(
+            Route.Flash.moduleUpdate(zip),
+            Route.ScriptRun("content://example.com/script.sh"),
+            Route.Flash.modules(listOf("content://example.com/other.zip")),
+        )
+        routes.forEach(pending::post)
+
+        assertEquals(routes, pending.drain(listOf(Route.Main)))
+    }
+
+    // nothing drains while the app is hidden: every download completed until then still opens
+    @Test
+    fun manyDownloadsCompletedWhileHiddenAllOpen() {
+        val pending = PendingNavigation()
+        val routes = (1..20).map { Route.Flash.moduleUpdate("content://example.com/m$it.zip") }
+        routes.forEach(pending::post)
+
+        assertEquals(routes, pending.drain(listOf(Route.Main)))
+    }
+
     // nothing drains while no activity exists: the pending routes stay bounded
     @Test
     fun undrainedRoutesAreBounded() {
         val pending = PendingNavigation()
-        repeat(20) { pending.post(Route.Flash.moduleUpdate("content://example.com/m$it.zip")) }
+        repeat(100) { pending.post(Route.Flash.moduleUpdate("content://example.com/m$it.zip")) }
 
-        assertEquals((16 until 20).map { Route.Flash.moduleUpdate("content://example.com/m$it.zip") }, pending.drain(listOf(Route.Main)))
+        assertEquals((36 until 100).map { Route.Flash.moduleUpdate("content://example.com/m$it.zip") }, pending.drain(listOf(Route.Main)))
     }
 }

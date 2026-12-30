@@ -43,6 +43,7 @@ class LocalWebUiBackend(
                 }
             }
             .map { it.packageName }
+            .distinct()
             .sorted()
         return JSONArray(packageNames).toString()
     }
@@ -50,7 +51,8 @@ class LocalWebUiBackend(
     override fun getPackagesInfo(packageNamesJson: String): String {
         val packageNames = JSONArray(packageNamesJson)
         val jsonArray = JSONArray()
-        val appMap = packageRepository.packages.value.associateBy { it.packageName }
+        // The list holds all profiles: the last entry wins, so the main user's copy (lowest uid) comes last.
+        val appMap = packageRepository.packages.value.sortedByDescending { it.uid }.associateBy { it.packageName }
         for (i in 0 until packageNames.length()) {
             val pkgName = packageNames.getString(i)
             val pkg = appMap[pkgName]

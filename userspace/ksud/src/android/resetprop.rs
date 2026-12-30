@@ -10,7 +10,7 @@ use std::{
 use anyhow::{Context, Result, bail};
 use clap::{Parser, error::ErrorKind};
 use log::info;
-use prop_rs_android::{resetprop::ResetProp, sys_prop};
+use prop_rs_android::{persist, resetprop::ResetProp, sys_prop};
 
 #[derive(Debug)]
 pub struct WaitTimeoutError {
@@ -200,8 +200,19 @@ fn execute(cli: &Args) -> Result<()> {
     // -d: delete
     if cli.delete {
         let name = cli.name().context("--delete requires a property name")?;
-        let deleted = rp.delete(name).context("delete failed")?;
-        if !deleted {
+        // rp.delete() leaves the saved copy of a property that is not in memory
+        let only_saved = cli.persistent
+            && name.starts_with("persist.")
+            && sys_prop::get(name).is_none()
+            && persist::persist_get_prop(name)
+                .context("delete failed")?
+                .is_some();
+        if only_saved {
+            persist::persist_delete_prop(name).context("delete failed")?;
+            if cli.verbose {
+                eprintln!("resetprop: deleted {name}");
+            }
+        } else if !rp.delete(name).context("delete failed")? {
             bail!("{name} not found");
         }
         if !cli.rebuild {
@@ -287,7 +298,7 @@ pub(crate) fn set_property_direct(name: &str, value: &str) -> Result<()> {
 
 /// Load system.prop file using internal resetprop API.
 ///
-/// Equivalent to `resetprop -n --file <path>`.
+/// Like `resetprop -n --file <path>`, but a line that cannot be read or set is skipped.
 pub fn load_system_prop_file(path: &Path) -> Result<()> {
     sys_prop::init().context("Failed to initialize system property API")?;
 
@@ -301,11 +312,19 @@ pub fn load_system_prop_file(path: &Path) -> Result<()> {
     };
 
     let file = File::open(path).with_context(|| format!("Failed to open {}", path.display()))?;
-    let reader = BufReader::new(file);
-    if rp
-        .load_props(reader.lines())
-        .with_context(|| format!("Failed to load properties from {}", path.display()))?
-    {
+    let mut need_rebuild = false;
+    for line in BufReader::new(file).split(b'\n') {
+        let line =
+            line.with_context(|| format!("Failed to load properties from {}", path.display()))?;
+        let loaded = String::from_utf8(line)
+            .map_err(anyhow::Error::from)
+            .and_then(|line| Ok(rp.load_props(std::iter::once(Ok(line)))?));
+        match loaded {
+            Ok(rebuild) => need_rebuild |= rebuild,
+            Err(e) => log::warn!("Skipped a line of {}: {e}", path.display()),
+        }
+    }
+    if need_rebuild {
         log::warn!(
             "warning: after loaded prop file from {}, rebuild is needed!",
             path.display()

@@ -219,8 +219,11 @@ internal fun rememberDocumentRenderer(
     }
 }
 
+// Characters java.net.URI refuses and browsers accept; what is encoded already stays as it is.
+private val refusedByUri = Regex("%(?![0-9A-Fa-f]{2})|[ |\\{\\}^`\"<>]")
+
 private fun String.toDocumentUri(baseUrl: String?): URI? = runCatching {
-    val target = URI(trim().replace(" ", "%20"))
+    val target = URI(trim().replace(refusedByUri) { "%%%X".format(it.value[0].code) })
     if (baseUrl == null) target else URI(baseUrl).resolve(target)
 }.getOrNull()
 
