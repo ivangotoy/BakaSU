@@ -34,15 +34,13 @@ class ModuleUtils {
             val name = withInstallArchive(context, uri) { zip ->
                 val entry = zip.getEntry("module.prop") ?: return@withInstallArchive null
                 val prop = Properties()
-                zip.getInputStream(entry).use { prop.load(it) }
-                prop.getProperty("name")
-            }
-            if (!name.isNullOrBlank()) {
-                return name.replace(
-                    Regex("[^a-zA-Z0-9\\s\\-_.@()\\u4e00-\\u9fa5]"),
+                zip.getInputStream(entry).bufferedReader().use { prop.load(it) }
+                prop.getProperty("name")?.replace(
+                    Regex("[^\\p{L}\\p{M}\\p{N}\\s\\-_.@()]"),
                     "",
-                ).trim()
+                )?.trim()
             }
+            if (!name.isNullOrBlank()) return name
         } catch (e: Exception) {
             Log.e(TAG, "Error extracting module name: ${e.message}")
         }
@@ -51,10 +49,11 @@ class ModuleUtils {
             ?.substringAfterLast('/')
             ?.removeSuffix(".zip")
             ?.replace(
-                Regex("[^a-zA-Z0-9\\s\\-_.@()\\u4e00-\\u9fa5]"),
+                Regex("[^\\p{L}\\p{M}\\p{N}\\s\\-_.@()]"),
                 "",
             )
             ?.trim()
+            ?.ifEmpty { null }
             ?: context.getString(R.string.unknown_module)
 
         return fallback

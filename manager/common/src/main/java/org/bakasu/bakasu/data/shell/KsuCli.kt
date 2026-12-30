@@ -716,7 +716,7 @@ class KsuCliRepository(context: Context) {
             }
 
             val prop = Properties()
-            metaModuleProp.newInputStream().use { prop.load(it) }
+            metaModuleProp.newInputStream().bufferedReader().use { prop.load(it) }
 
             val name = prop.getProperty("name") ?: "None"
             Log.i(TAG, "Meta module implement: $name")
@@ -741,7 +741,7 @@ class KsuCliRepository(context: Context) {
                 if (!propFile.isFile) continue
 
                 val properties = Properties()
-                propFile.newInputStream().use { properties.load(it) }
+                propFile.newInputStream().bufferedReader().use { properties.load(it) }
                 properties.getProperty("name")?.takeIf { it.isNotBlank() } ?: continue
             } catch (e: IOException) {
                 Log.w(TAG, "Failed to read module.prop for $moduleId", e)
