@@ -61,8 +61,8 @@ interface PackagesInfo {
     versionName: string;
     versionCode: number;
     appLabel: string;
-    isSystem: boolean | null;
-    uid: number | null;
+    isSystem: boolean;
+    uid: number;
 }
 
 interface PackageInfoError {

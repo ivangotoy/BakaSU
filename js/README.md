@@ -240,8 +240,8 @@ An object contains:
 - `versionName` `<string>` Version of the application. Empty string if unavailable.
 - `versionCode` `<number>` Version code of the application.
 - `appLabel` `<string>` Display name of the application.
-- `isSystem` `<boolean | null>` Whether the application is a system app. `null` if application info is unavailable.
-- `uid` `<number | null>` UID of the application for one user, e.g. `1002` or `1001002`. `null` if application info is unavailable.
+- `isSystem` `<boolean>` Whether the application is a system app. `false` if application info is unavailable.
+- `uid` `<number>` UID of the application for one user, e.g. `1002` or `1001002`. `-1` if application info is unavailable.
 - `userId` `<number | null>` User id the uid belongs to, i.e. `uid / 100000`. `null` if application info is unavailable.
 
 If a package could not be resolved, the returned object contains:
