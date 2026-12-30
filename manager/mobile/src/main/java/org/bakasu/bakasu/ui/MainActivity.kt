@@ -54,6 +54,10 @@ open class ManagerActivity : ComponentActivity() {
 
     private var isInitialized = false
 
+    /** The intent this window was opened with, null after a recreation. */
+    var launchIntent: Intent? = null
+        private set
+
     override fun attachBaseContext(newBase: Context?) {
         super.attachBaseContext(newBase?.let(applyLanguage::invoke))
     }
@@ -118,7 +122,10 @@ open class ManagerActivity : ComponentActivity() {
                 isInitialized = true
             }
 
-            if (savedInstanceState == null) intent?.let { intentChannel.trySend(it) }
+            if (savedInstanceState == null) {
+                launchIntent = intent
+                intent?.let { intentChannel.trySend(it) }
+            }
 
             setContent {
                 KernelSUTheme {

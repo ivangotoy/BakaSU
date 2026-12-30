@@ -220,8 +220,8 @@ fun ModulePage(bottomPadding: Dp) {
     var showDropdown by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
-    var showConfirmationDialog by remember { mutableStateOf(false) }
-    var pendingZipFiles by remember { mutableStateOf<List<ZipFileInfo>>(emptyList()) }
+    var showConfirmationDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingZipFiles by rememberSaveable { mutableStateOf<List<ZipFileInfo>>(emptyList()) }
     InstallConfirmationDialog(
         show = showConfirmationDialog,
         zipFiles = pendingZipFiles,
