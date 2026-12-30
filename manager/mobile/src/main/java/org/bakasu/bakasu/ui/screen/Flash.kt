@@ -53,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -67,6 +68,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.parcelize.Parcelize
@@ -74,7 +76,6 @@ import org.bakasu.bakasu.R
 import org.bakasu.bakasu.domain.model.FlashOperation
 import org.bakasu.bakasu.domain.model.FlashOperationUpdate
 import org.bakasu.bakasu.domain.model.LkmSelection
-import org.bakasu.bakasu.domain.model.MetaModuleStatus
 import org.bakasu.bakasu.domain.usecase.CheckFlashModuleMountUseCase
 import org.bakasu.bakasu.domain.usecase.ExecuteFlashOperationUseCase
 import org.bakasu.bakasu.domain.usecase.ExtractModuleNameUseCase
@@ -90,8 +91,10 @@ import org.bakasu.bakasu.ui.theme.ThemeConfig
 import org.bakasu.bakasu.ui.theme.blurEffect
 import org.bakasu.bakasu.ui.theme.renderBackgroundBlur
 import org.bakasu.bakasu.ui.util.LocalSnackbarHost
+import org.bakasu.bakasu.ui.util.showReplacingSnackbar
 import org.bakasu.bakasu.ui.viewmodel.FlashState
 import org.bakasu.bakasu.ui.viewmodel.FlashUiAction
+import org.bakasu.bakasu.ui.viewmodel.FlashUiEvent
 import org.bakasu.bakasu.ui.viewmodel.FlashViewModel
 import org.bakasu.bakasu.ui.viewmodel.FlashingStatus
 import org.bakasu.bakasu.ui.viewmodel.ModuleInstallStatus
@@ -102,7 +105,11 @@ import org.koin.compose.viewmodel.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FlashScreen(flashIt: FlashIt) {
+fun FlashScreen(request: FlashIt) {
+    // all modules of a batch run on this one page
+    var currentIndex by rememberSaveable { mutableIntStateOf((request as? FlashIt.FlashModules)?.currentIndex ?: 0) }
+    val flashIt = if (request is FlashIt.FlashModules) request.copy(currentIndex = currentIndex) else request
+
     val extractModuleName = koinInject<ExtractModuleNameUseCase>()
     val isModuleUriAccessible = koinInject<IsModuleUriAccessibleUseCase>()
     val checkFlashModuleMount = koinInject<CheckFlashModuleMountUseCase>()
@@ -130,8 +137,9 @@ fun FlashScreen(flashIt: FlashIt) {
     val navigator = LocalNavigator.current
     var text by rememberSaveable { mutableStateOf("") }
     var tempText: String
-    val logContent = remember { StringBuilder() }
+    var failedModules by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var showFloatAction by rememberSaveable { mutableStateOf(false) }
+    var needsMountCheck by rememberSaveable { mutableStateOf(false) }
     var shouldWarningUserMetaModule by rememberSaveable { mutableStateOf(false) }
     // 添加状态跟踪是否已经完成刷写
     var hasFlashCompleted by rememberSaveable { mutableStateOf(false) }
@@ -149,15 +157,15 @@ fun FlashScreen(flashIt: FlashIt) {
         TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val viewModel: ModuleViewModel = koinViewModel()
     val flashViewModel: FlashViewModel = koinViewModel()
-    val moduleUiState by viewModel.state.collectAsStateWithLifecycle()
     val flashUiState by flashViewModel.state.collectAsStateWithLifecycle()
-    val hasMetaModule = moduleUiState.metaModuleStatus == MetaModuleStatus.ACTIVE
+    val logContent = flashViewModel.log
     val isLateLoadMode = koinInject<IsLateLoadModeUseCase>()
 
     val errorCodeString = stringResource(R.string.error_code)
     val checkLogString = stringResource(R.string.check_log)
     val logSavedString = stringResource(R.string.log_saved)
     val installingModuleString = stringResource(R.string.installing_module)
+    val rebootFailedString = stringResource(R.string.failed_reboot)
 
     val alertDialog = rememberCustomDialog { dismiss: () -> Unit ->
         val uriHandler = LocalUriHandler.current
@@ -202,6 +210,14 @@ fun FlashScreen(flashIt: FlashIt) {
 
     LaunchedEffect(Unit) {
         finishedStatus?.let { flashViewModel.dispatch(FlashUiAction.SetStatus(it)) }
+    }
+
+    LaunchedEffect(flashViewModel) {
+        flashViewModel.events.collectLatest { event ->
+            if (event is FlashUiEvent.Error) {
+                snackBarHost.showReplacingSnackbar(event.message.ifBlank { rebootFailedString })
+            }
+        }
     }
 
     // 重置状态 (first composition of this entry only: a recreated screen keeps its restored state)
@@ -276,7 +292,7 @@ fun FlashScreen(flashIt: FlashIt) {
                 }
                 hasUpdateCompleted = true
 
-                if (!hasMetaModule && code == 0) {
+                if (code == 0) {
                     // 如果没安装 MetaModule，且此模块需要挂载，并且当前模块安装成功，警告用户
                     scope.launch {
                         if (!checkFlashModuleMount(flashIt.uri)) return@launch
@@ -314,16 +330,21 @@ fun FlashScreen(flashIt: FlashIt) {
     // 安装但排除更新模块
     LaunchedEffect(flashIt, flashEnabled) {
         if (flashIt is FlashIt.FlashModuleUpdate) return@LaunchedEffect
-        if (hasFlashCompleted || finishedStatus != null) return@LaunchedEffect
+        if (hasFlashCompleted) return@LaunchedEffect
 
         if (needJailbreakWarning && !flashEnabled) return@LaunchedEffect
+
+        // left between two modules: the page is still drawn for its exit animation
+        if (flashIt is FlashIt.FlashModules && navigator.backStack.none { it is Route.Flash && it.uris == flashIt.uris }) return@LaunchedEffect
 
         // started before a recreation: attach to that run, which replays its output from the start
         val reattach = hasExecuted
         hasExecuted = true
         if (reattach) {
             text = ""
-            logContent.setLength(0)
+            logContent.setLength(flashViewModel.runLogStart)
+        } else {
+            flashViewModel.runLogStart = logContent.length
         }
         var currentModuleName = ""
 
@@ -356,14 +377,6 @@ fun FlashScreen(flashIt: FlashIt) {
                     text += "$errorCodeString $code.\n$checkLogString\n"
                     flashViewModel.dispatch(FlashUiAction.SetStatus(FlashingStatus.FAILED))
                     finishedStatus = FlashingStatus.FAILED
-
-                    if (flashIt is FlashIt.FlashModules) {
-                        flashViewModel.dispatch(
-                            FlashUiAction.UpdateModule(
-                                failedModule = currentModuleName,
-                            ),
-                        )
-                    }
                 } else {
                     flashViewModel.dispatch(FlashUiAction.SetStatus(FlashingStatus.SUCCESS))
                     finishedStatus = FlashingStatus.SUCCESS
@@ -374,36 +387,11 @@ fun FlashScreen(flashIt: FlashIt) {
                     showFloatAction = true
                 }
 
-                hasFlashCompleted = true
-                if (!hasMetaModule && code == 0) {
-                    // 没有 MetaModule，且安装成功，检查此模块是否有自动挂载
-                    scope.launch {
-                        val mountUri = when (flashIt) {
-                            is FlashIt.FlashModules -> flashIt.uris.getOrNull(flashIt.currentIndex)
-                            is FlashIt.FlashModule -> flashIt.uri
-                            is FlashIt.FlashModuleUpdate -> flashIt.uri
-                            else -> null
-                        } ?: return@launch
-                        if (!checkFlashModuleMount(mountUri)) return@launch
-                        shouldWarningUserMetaModule = true
-
-                        if (flashIt !is FlashIt.FlashModules || flashIt.currentIndex >= flashIt.uris.size - 1) {
-                            // 如果当前不是多模块刷写或是最后一个需要自动刷写的模块，而且有模块需要挂载，警告用户
-                            alertDialog.show()
-                        }
-                    }
-                }
-
-                if (flashIt is FlashIt.FlashModules && flashIt.currentIndex < flashIt.uris.size - 1) {
-                    val nextFlashIt = flashIt.copy(
-                        currentIndex = flashIt.currentIndex + 1,
-                    )
-                    scope.launch {
-                        delay(500.milliseconds)
-                        navigator.replace(
-                            Route.Flash.modules(nextFlashIt.uris, nextFlashIt.currentIndex),
-                        )
-                    }
+                // at once: a page recreated in between would record this module twice
+                Snapshot.withMutableSnapshot {
+                    if (code != 0 && flashIt is FlashIt.FlashModules) failedModules = failedModules + currentModuleName
+                    needsMountCheck = code == 0
+                    hasFlashCompleted = true
                 }
             }, onStdout = {
                 tempText = "$it\n"
@@ -416,6 +404,39 @@ fun FlashScreen(flashIt: FlashIt) {
             }, onStderr = {
                 logContent.append(it).append("\n")
             })
+        }
+    }
+
+    // after each run, from the saved state alone: a recreated page goes on from here
+    LaunchedEffect(flashIt, hasFlashCompleted) {
+        if (!hasFlashCompleted) return@LaunchedEffect
+
+        if (needsMountCheck) {
+            // 没有 MetaModule，且安装成功，检查此模块是否有自动挂载
+            val mountUri = when (flashIt) {
+                is FlashIt.FlashModules -> flashIt.uris.getOrNull(flashIt.currentIndex)
+                is FlashIt.FlashModule -> flashIt.uri
+                else -> null
+            }
+            if (mountUri != null && checkFlashModuleMount(mountUri)) shouldWarningUserMetaModule = true
+            needsMountCheck = false
+        }
+
+        if (flashIt is FlashIt.FlashModules && flashIt.currentIndex < flashIt.uris.size - 1) {
+            delay(500.milliseconds)
+            flashViewModel.dispatch(FlashUiAction.SetStatus(FlashingStatus.FLASHING))
+            hasExecuted = false
+            hasFlashCompleted = false
+            finishedStatus = null
+            currentIndex++
+            return@LaunchedEffect
+        }
+
+        if (shouldWarningUserMetaModule) {
+            // 如果当前不是多模块刷写或是最后一个需要自动刷写的模块，而且有模块需要挂载，警告用户
+            // a later module of the batch may have been the missing metamodule
+            if (checkFlashModuleMount.metaModuleMissing()) alertDialog.show()
+            shouldWarningUserMetaModule = false
         }
     }
 
@@ -449,7 +470,7 @@ fun FlashScreen(flashIt: FlashIt) {
         state = FlashState(
             status = flashUiState.flashingStatus,
             output = text,
-            showReboot = showFloatAction,
+            showReboot = showFloatAction && flashUiState.flashingStatus != FlashingStatus.FLASHING,
             successTitleRes = successTitleRes,
         ),
         logFilePrefix = "KernelSU_install_log",
@@ -478,7 +499,7 @@ fun FlashScreen(flashIt: FlashIt) {
                     totalCount = flashIt.uris.size,
                     currentModuleName = currentStatus.currentModuleName,
                     status = flashUiState.flashingStatus,
-                    failedModules = currentStatus.failedModules,
+                    failedModules = failedModules,
                 )
             }
         },

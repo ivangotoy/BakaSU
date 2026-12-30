@@ -190,9 +190,9 @@ class ModuleRepository(
         }
     }
 
-    private fun getMetaModuleStatus(): MetaModuleStatus {
+    suspend fun getMetaModuleStatus(): MetaModuleStatus = withContext(Dispatchers.IO) {
         val directory = "/data/adb/metamodule"
-        return when {
+        when {
             !SuFile.open("$directory/module.prop").exists() -> MetaModuleStatus.MISSING
             SuFile.open("$directory/remove").exists() -> MetaModuleStatus.REMOVED
             SuFile.open("$directory/disable").exists() -> MetaModuleStatus.DISABLED
