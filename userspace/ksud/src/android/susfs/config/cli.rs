@@ -18,8 +18,8 @@ pub enum ConfigCommand {
     ListAll,
     /// Print the complete persisted configuration as backup JSON.
     Backup,
-    /// Restore a backup, or restore defaults when no path is supplied. Values no start could apply
-    /// are left out and printed.
+    /// Restore a backup, or restore defaults when no path is supplied. Paths and unames no
+    /// start could apply are left out and printed; a bad app name refuses the restore.
     Restore {
         /// Path to a JSON backup. Omit to restore the default configuration.
         path: Option<PathBuf>,

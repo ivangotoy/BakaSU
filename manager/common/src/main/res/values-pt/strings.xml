@@ -156,7 +156,7 @@
     <string name="horizon_flashing">Flasheando kernel…</string>
     <string name="horizon_flash_complete_status">Flash completo</string>
     <string name="select_slot_title">Selecionar Slot em Flash</string>
-    <string name="slot_a">Slot B</string>
+    <string name="slot_a">Slot A</string>
     <string name="slot_b">Slot B</string>
     <string name="horizon_copy_failed">Falha ao copiar</string>
     <string name="horizon_unknown_error">Erro desconhecido</string>

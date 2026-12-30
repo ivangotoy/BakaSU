@@ -67,8 +67,8 @@ upstream; `SECURITY.md` is upstream's text.
 
 `.forgejo/manager-ci.sh` builds the dispatched commit as an unprivileged user, signs the APK
 as root afterwards, then drafts the release, uploads the APK, downloads it back, compares the
-sha256 and publishes. A failure before publishing deletes the draft; a killed run, or one that
-cannot read the state of the draft, leaves it. Of the checks that stop
+sha256 and publishes. A failure before publishing deletes the draft; a killed run, or one
+whose request to find, read or delete the draft fails, leaves it. Of the checks that stop
 a run (inputs, digests, existing tags, the download back and more), these need a change in
 the repository:
 
@@ -99,30 +99,40 @@ the repository:
   running"). A failed install, also one whose zip cannot be unpacked completely, leaves the
   installed module, its disable and remove markers and an earlier staged update as they were.
 - In a module's `customize.sh`, `set_perm_recursive` changes the target of a symlink only when
-  that is a file of the module itself, and folders named in `REPLACE` get mode 755.
+  that is a file of the module itself. `REPLACE` works with the built-in installer: each folder
+  named there is made, marked opaque and gets mode 755; upstream's installer calls a function it
+  does not have.
 - When a module is removed at boot, its `uninstall.sh` is waited for until the time of the boot
   stage is used up, but at least 2 seconds; then the start goes on. A line of a `system.prop` that
   cannot be read or set is skipped, the other lines count.
 - `ksud module action <id>` ends with a non-zero status when the script fails, and is refused
   while the same action still runs. `ksud module config set <key> <value>` takes a value that
-  begins with a dash; the values `-t`, `--temp` and `--stdin` need a `--` before them.
-- After a start in safe mode `ksud feature save` is refused, `ksud feature save <id>` saves one
-  feature. A feature that a module manages keeps the user's saved value. `ksud feature load` ends
-  with a non-zero status when the kernel refuses a feature.
+  begins with a dash; the values `-t`, `--temp`, `--stdin` and `--` need a `--` before them.
+- After a start in safe mode `ksud feature save` is refused while there are saved features that
+  this start has not loaded; `ksud feature save <id>` saves one feature. A feature that a module
+  manages keeps the user's saved value. `ksud feature load` ends with a non-zero status when the
+  kernel refuses a feature that this ksud knows.
 - `ksud boot-patch -b <image>` takes the KMI from that image when it can be read there, not from
-  the running kernel, and keeps the image's list of blocked modules unless `--block-modules` is
-  given. An image that is larger than the partition is not flashed, a backup is used only when its
-  sha1 matches, and an output file whose name was not given never overwrites another.
-- `ksud susfs` refuses settings that no start could apply (a relative or too long path, a too long
-  uname), and `ksud susfs config restore` leaves them out and prints them. A SUSFS config file
-  that cannot be read is reported, not replaced by the defaults.
-- `su` takes `-g1000` as well as `-g 1000`, and arguments that are not valid UTF-8.
+  the running kernel. It keeps the image's list of blocked modules unless `--block-modules` is
+  given; an invalid list, or one that is the default of an earlier ksud, becomes the current
+  default. An image that is larger than the partition is not flashed, an output file whose name
+  was not given never overwrites another, and `ksud boot-restore` uses a backup only when its sha1
+  matches.
+- `ksud susfs config` refuses a relative path, and settings that no start could apply (a too long
+  path, a too long uname). `ksud susfs config restore` leaves such paths and unames out and prints
+  them; a relative path that exists from `/` is kept as an absolute one. A SUSFS config file that
+  cannot be read is reported by these commands and only `restore` replaces it; a start then uses
+  the defaults.
+- `su` finds the program also after an option with its value attached (`su -g1000 <user>
+  <program>`), and takes arguments that are not valid UTF-8.
 - `ksud unload` tries for up to 2 seconds to remove the kernel module and ends with status 1 when
   it is still loaded.
-- An unusable retention value removes no root log. Logs dated by a clock that was not set yet
-  count as logs of the day they are found.
-- In the kernel: names of blocked modules match with a dash or an underscore, a changed root grant
-  is on the disk at once, and manager certificates up to 4096 bytes are accepted.
+- With an unusable retention value the root log is still written and no log is removed; upstream
+  writes none then. Logs dated by a clock that was not set yet count as logs of the day they are
+  found.
+- In the kernel: names of blocked modules match with a dash or an underscore, a root grant changed
+  after the start has completed is on the disk at once, and manager certificates up to 4096 bytes
+  are accepted.
 - The manager's own update check is off, and the two switches for it in the settings (manager
   updates, beta updates) do not turn it on: fork releases are signed with another key than
   upstream's.
