@@ -5,7 +5,7 @@ import org.bakasu.bakasu.data.module.ModuleActionRepository
 class ExecuteModuleActionUseCase(
     private val repository: ModuleActionRepository,
 ) {
-    operator fun invoke(moduleId: String) = repository.execute(moduleId)
+    operator fun invoke(moduleId: String, reattach: Boolean) = repository.execute(moduleId, reattach)
 }
 
 class SaveModuleActionLogUseCase(

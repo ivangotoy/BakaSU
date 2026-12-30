@@ -5,7 +5,10 @@ use std::os::unix::{fs::MetadataExt, prelude::PermissionsExt, process::CommandEx
 use std::{
     collections::{BTreeMap, HashMap},
     env::var as env_var,
-    fs::{File, Permissions, canonicalize, copy, remove_dir_all, rename, set_permissions},
+    fs::{
+        File, Permissions, TryLockError, canonicalize, copy, remove_dir_all, rename,
+        set_permissions,
+    },
     io::{Cursor, Read, Seek, Write},
     path::{Path, PathBuf},
     process::Command,
@@ -1107,6 +1110,17 @@ pub fn run_action(id: &str) -> Result<()> {
     ksucalls::ensure_uapi_version_matched()?;
 
     let action_script_path = format!("/data/adb/modules/{id}/action.sh");
+
+    // The script goes on when Android ends the app that started it: a second start is refused, not run beside it.
+    // Android ends all of the app's cgroup, so ksud leaves it too: the lock ends with ksud.
+    switch_cgroups();
+    let script = File::open(&action_script_path).ok();
+    if let Some(script) = &script
+        && matches!(script.try_lock(), Err(TryLockError::WouldBlock))
+    {
+        println!("! The action of {id} is still running");
+        bail!("the action of {id} is still running");
+    }
 
     exec_script(&action_script_path, ScriptWait::Forever)
 }
