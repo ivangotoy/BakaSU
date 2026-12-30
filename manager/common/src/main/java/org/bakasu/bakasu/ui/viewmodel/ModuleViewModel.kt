@@ -5,7 +5,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.text.Collator
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.bakasu.bakasu.data.module.ModulePreferencesRepository
 import org.bakasu.bakasu.domain.model.InstalledModule
 import org.bakasu.bakasu.domain.model.ManagerDevice
@@ -62,7 +65,9 @@ sealed interface ModuleUiAction {
     data object MarkNeedRefresh : ModuleUiAction
     data class UpdateCachedEnabled(val moduleId: String, val enabled: Boolean) : ModuleUiAction
     data class SetEnabled(val moduleId: String, val enabled: Boolean) : ModuleUiAction
-    data class SetRemoved(val moduleId: String, val removed: Boolean) : ModuleUiAction
+
+    /** [onSuccess] runs on a background thread, also when the page or the activity is gone by then. */
+    data class SetRemoved(val moduleId: String, val removed: Boolean, val onSuccess: () -> Unit = {}) : ModuleUiAction
     data object Reboot : ModuleUiAction
 }
 
@@ -86,6 +91,7 @@ sealed interface ModuleUiEvent {
 private data class ModuleControls(
     val search: String = "",
     val isNeedRefresh: Boolean = false,
+    val refreshMarks: Int = 0,
     val moduleSizes: Map<String, String> = emptyMap(),
     val pendingRemovals: Set<String> = emptySet(),
     val sortEnabledSnapshot: Map<String, Boolean> = emptyMap(),
@@ -196,7 +202,7 @@ class ModuleViewModel(
                 }
             }
 
-            ModuleUiAction.MarkNeedRefresh -> controls.update { it.copy(isNeedRefresh = true) }
+            ModuleUiAction.MarkNeedRefresh -> controls.update { it.copy(isNeedRefresh = true, refreshMarks = it.refreshMarks + 1) }
 
             is ModuleUiAction.UpdateCachedEnabled ->
                 updateCachedModuleEnabledUseCase(action.moduleId, action.enabled)
@@ -213,7 +219,9 @@ class ModuleViewModel(
                 controls.update { it.copy(pendingRemovals = it.pendingRemovals + action.moduleId) }
                 viewModelScope.launch {
                     try {
-                        val successful = setModuleRemoved(action.moduleId, action.removed).isSuccess
+                        val successful = withContext(NonCancellable + Dispatchers.IO) {
+                            setModuleRemoved(action.moduleId, action.removed).onSuccess { action.onSuccess() }.isSuccess
+                        }
                         mutableEvents.emit(ModuleUiEvent.RemovedChanged(action.moduleId, action.removed, successful))
                     } finally {
                         controls.update { it.copy(pendingRemovals = it.pendingRemovals - action.moduleId) }
@@ -234,10 +242,13 @@ class ModuleViewModel(
     private fun isModuleUpdateCheckEnabled(): Boolean = getPreferences().let { it.checkModuleUpdate ?: it.checkManagerUpdate }
 
     private suspend fun refreshNow(manual: Boolean) {
+        // a mark set from here on may be newer than the list that is read
+        val marks = controls.value.refreshMarks
         refreshInstalledModules(manual, isModuleUpdateCheckEnabled()) {
             controls.update {
                 it.copy(
-                    isNeedRefresh = false,
+                    // an older refresh can end last: it does not set the mark again
+                    isNeedRefresh = it.isNeedRefresh && it.refreshMarks != marks,
                     sortEnabledSnapshot = currentEnabledSnapshot(),
                     loadError = null,
                 )

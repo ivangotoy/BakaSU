@@ -220,8 +220,8 @@ fun ModulePage(bottomPadding: Dp) {
     var showDropdown by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
-    var showConfirmationDialog by remember { mutableStateOf(false) }
-    var pendingZipFiles by remember { mutableStateOf<List<ZipFileInfo>>(emptyList()) }
+    var showConfirmationDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingZipFiles by rememberSaveable { mutableStateOf<List<ZipFileInfo>>(emptyList()) }
     InstallConfirmationDialog(
         show = showConfirmationDialog,
         zipFiles = pendingZipFiles,
@@ -803,7 +803,7 @@ private fun ModuleList(
     val pickShortcutIconLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
     ) { uri ->
-        shortcutIconUri = uri?.toString()
+        if (uri != null) shortcutIconUri = uri.toString()
     }
 
     val shortcutPreviewIcon = remember { mutableStateOf<ImageBitmap?>(null) }
@@ -868,15 +868,16 @@ private fun ModuleList(
         } else {
             loadingDialog.withLoading { viewModel.loadUpdateChangelog(changelogUrl, module.updateJson) }
         }
+        var changelogNote = context.getString(R.string.repo_changelog_error)
         val changelog = changelogResult.getOrElse { error ->
             Log.e("ModulePage", "Update changelog failed for ${module.id}: ${urlForLog(changelogUrl)}", error)
-            showToast(context.getString(R.string.repo_document_error) + ": " + error.javaClass.simpleName + " " + error.message.orEmpty())
-            return
+            if (changelogUrl.isNotBlank()) changelogNote += ": " + error.javaClass.simpleName + " " + error.message.orEmpty()
+            null
         }
 
         val confirmResult = confirmDialog.awaitConfirm(
             changelogText,
-            content = changelog.content,
+            content = changelog?.content ?: changelogNote,
             document = changelog,
             confirm = updateText,
         )
@@ -904,7 +905,11 @@ private fun ModuleList(
                 canEnqueue = canInstall,
                 onFailed = { failed -> Toast.makeText(context, downloadFailureMessage(context, failed), Toast.LENGTH_LONG).show() },
                 onDownloaded = { uri ->
-                    if (canInstall()) onUpdateModule(uri)
+                    if (canInstall()) {
+                        onUpdateModule(uri)
+                    } else {
+                        Toast.makeText(context, R.string.repo_update_unverifiable, Toast.LENGTH_LONG).show()
+                    }
                 },
                 onDownloading = {
                     launch(Dispatchers.Main) {
@@ -930,13 +935,15 @@ private fun ModuleList(
             }
         }
 
-        if (isUninstall) {
-            withContext(Dispatchers.IO) {
-                shortcut.deleteModuleActionShortcut(context, module.id)
-                shortcut.deleteModuleWebUiShortcut(context, module.id)
-            }
-        }
-        viewModel.dispatch(ModuleUiAction.SetRemoved(module.dirId, isUninstall))
+        viewModel.dispatch(
+            ModuleUiAction.SetRemoved(module.dirId, isUninstall) {
+                if (isUninstall) {
+                    shortcut.disableModuleShortcuts(context, module.id, successUninstall.format(module.name))
+                } else {
+                    shortcut.enableModuleShortcuts(context, module.id)
+                }
+            },
+        )
     }
 
     fun onModuleAddShortcut(module: InstalledModule, shortcutType: ShortcutType) {

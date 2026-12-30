@@ -9,13 +9,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.channels.ReceiveChannel
 import org.bakasu.bakasu.Natives
 import org.bakasu.bakasu.data.settings.SettingsPlatformRepository
 import org.bakasu.bakasu.domain.usecase.PeekOneshotScriptUseCase
+import org.bakasu.bakasu.ui.ManagerActivity
 import org.bakasu.bakasu.ui.companion.WearBridgeSetupActivity
 import org.bakasu.bakasu.ui.component.InstallConfirmationDialog
 import org.bakasu.bakasu.ui.component.ZipFileDetector
@@ -41,7 +42,8 @@ fun IntentDispatcher(intentChannel: ReceiveChannel<Intent>) {
     val activity = LocalActivity.current
     val navigator = LocalNavigator.current
     val isManager = Natives.isManager
-    var pendingZipFiles by remember { mutableStateOf<List<ZipFileInfo>>(emptyList()) }
+    var pendingZipFiles by rememberSaveable { mutableStateOf<List<ZipFileInfo>>(emptyList()) }
+    var openedForZip by rememberSaveable { mutableStateOf(false) }
     val settings: SettingsPlatformRepository = koinInject()
     val zipFileDetector: ZipFileDetector = koinInject()
     val peekScript = koinInject<PeekOneshotScriptUseCase>()
@@ -60,7 +62,13 @@ fun IntentDispatcher(intentChannel: ReceiveChannel<Intent>) {
             }
         },
         onDismiss = {
-            activity?.finish()
+            if (openedForZip) {
+                activity?.finish()
+            } else {
+                pendingZipFiles = emptyList()
+                // answered: a later install in this window is not the other app's
+                activity?.intent = Intent(Intent.ACTION_MAIN)
+            }
         },
     )
 
@@ -70,6 +78,8 @@ fun IntentDispatcher(intentChannel: ReceiveChannel<Intent>) {
             return@CollectIntentChannel
         }
         if (!isManager) return@CollectIntentChannel
+        // a zip that arrives while the question is still open changes nothing about why the window is there
+        openedForZip = intent === (activity as? ManagerActivity)?.launchIntent || (openedForZip && pendingZipFiles.isNotEmpty())
         val action = resolveLaunchIntent(context, intent, settings.intentToken, zipFileDetector) ?: return@CollectIntentChannel
 
         when (action) {
