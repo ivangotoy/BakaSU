@@ -15,8 +15,9 @@ are kept as they are and do not run here.
   `Kernel modules (DDK <ddk_release>): <kmi> ...`. The modules are built in upstream's DDK images
   (`ghcr.io/ylarod/ddk-min:<kmi>-<ddk_release>`), pinned by digest in
   `.forgejo/manager-ci.sh`.
-- The release body lists the version, versionCode, the built commit, the upstream commit it
-  contains, the APK sha256, the signing certificate and the KMIs of the embedded modules, then
+- The release body lists the version, versionCode, the package name, the built commit, the upstream
+  commit it contains, the APK sha256, the signing certificate (also as a dynamic manager
+  signature) and the KMIs of the embedded modules, then
   the commits of `main` (first parent, the newest 50) since the previous fork release in the
   built commit.
 
@@ -66,7 +67,8 @@ upstream; `SECURITY.md` is upstream's text.
 
 `.forgejo/manager-ci.sh` builds the dispatched commit as an unprivileged user, signs the APK
 as root afterwards, then drafts the release, uploads the APK, downloads it back, compares the
-sha256 and publishes. A failure before publishing deletes the draft. Of the checks that stop
+sha256 and publishes. A failure before publishing deletes the draft; a killed run, or one that
+cannot read the state of the draft, leaves it. Of the checks that stop
 a run (inputs, digests, existing tags, the download back and more), these need a change in
 the repository:
 
@@ -93,6 +95,34 @@ the repository:
   undone at the next boot, or at the next install of that module: its partial
   `modules_update/<id>` is dropped, never applied, and an earlier staged update of the module
   comes back.
+- Only one module install runs at a time; a second one is refused ("another module install is
+  running"). A failed install, also one whose zip cannot be unpacked completely, leaves the
+  installed module, its disable and remove markers and an earlier staged update as they were.
+- In a module's `customize.sh`, `set_perm_recursive` changes the target of a symlink only when
+  that is a file of the module itself, and folders named in `REPLACE` get mode 755.
+- When a module is removed at boot, its `uninstall.sh` is waited for until the time of the boot
+  stage is used up, but at least 2 seconds; then the start goes on. A line of a `system.prop` that
+  cannot be read or set is skipped, the other lines count.
+- `ksud module action <id>` ends with a non-zero status when the script fails, and is refused
+  while the same action still runs. `ksud module config set <key> <value>` takes a value that
+  begins with a dash; the values `-t`, `--temp` and `--stdin` need a `--` before them.
+- After a start in safe mode `ksud feature save` is refused, `ksud feature save <id>` saves one
+  feature. A feature that a module manages keeps the user's saved value. `ksud feature load` ends
+  with a non-zero status when the kernel refuses a feature.
+- `ksud boot-patch -b <image>` takes the KMI from that image when it can be read there, not from
+  the running kernel, and keeps the image's list of blocked modules unless `--block-modules` is
+  given. An image that is larger than the partition is not flashed, a backup is used only when its
+  sha1 matches, and an output file whose name was not given never overwrites another.
+- `ksud susfs` refuses settings that no start could apply (a relative or too long path, a too long
+  uname), and `ksud susfs config restore` leaves them out and prints them. A SUSFS config file
+  that cannot be read is reported, not replaced by the defaults.
+- `su` takes `-g1000` as well as `-g 1000`, and arguments that are not valid UTF-8.
+- `ksud unload` tries for up to 2 seconds to remove the kernel module and ends with status 1 when
+  it is still loaded.
+- An unusable retention value removes no root log. Logs dated by a clock that was not set yet
+  count as logs of the day they are found.
+- In the kernel: names of blocked modules match with a dash or an underscore, a changed root grant
+  is on the disk at once, and manager certificates up to 4096 bytes are accepted.
 - The manager's own update check is off, and the two switches for it in the settings (manager
   updates, beta updates) do not turn it on: fork releases are signed with another key than
   upstream's.
@@ -104,8 +134,8 @@ the repository:
 
 `.forgejo/tests/run.sh` runs the pipeline modes offline against fixture repositories, a fake
 forge and registry, and stub build tools. Run it only in a disposable container as an
-unprivileged user, from the repository root, for example (`<image>`: one with bash, git,
-python3 and make):
+unprivileged user, from the repository root, for example (`<image>`: an x86_64 one with bash,
+git, python3, make and awk):
 
 ```sh
 docker run --rm --network none --user 1000:1000 -v "$PWD:/src:ro" -w /src -e TMPDIR=/tmp \

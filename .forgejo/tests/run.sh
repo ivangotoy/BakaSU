@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Offline tests for .forgejo/manager-ci.sh, .forgejo/ddk-pins.sh, .forgejo/repack.py,
-# .forgejo/apk-cert.py, helpers of the ksud installer.sh and the kernel/tools make probes: no
-# network, no root, no Android SDK. Runs the real script modes against fixture git repositories,
+# .forgejo/apk-cert.py, the ksud installer.sh (its helpers, and install_module with the busybox of
+# the tree) and the kernel/tools make probes: no network, no root, no Android SDK. Runs the real script modes against fixture git repositories,
 # a fake forge (fake-curl.py), stub build tools and a made-up kernel source tree, all inside a
 # temp dir created here.
 #

@@ -28,7 +28,8 @@
 # images, also after an OTA); the modules accept the manager signed with the fork key. Upstream
 # is merged and reviewed in main before a release, never by the release itself. The release step
 # runs this script as fetched from the dispatched commit, never the copy in the build workspace.
-# A failure before publish deletes the draft. docs/FORK.md describes the releases for users.
+# A failure before publish deletes the draft; a killed run, or one that cannot read the state of
+# the draft, leaves it. docs/FORK.md describes the releases for users.
 set -euo pipefail
 export GIT_HTTP_LOW_SPEED_LIMIT="${GIT_HTTP_LOW_SPEED_LIMIT:-1024}" GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-60}"
 
