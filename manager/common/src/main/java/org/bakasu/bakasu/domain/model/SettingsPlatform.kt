@@ -133,7 +133,7 @@ sealed interface PlatformSetting {
     data class SetAnimationSpeed(val speed: Float) : PlatformSetting
     data class PredictiveBackAnimation(val value: String) : PlatformSetting
     data class PredictiveBackExitDirection(val value: String) : PlatformSetting
-    data class Dpi(val value: Int) : PlatformSetting
+    data class Dpi(val value: Int?) : PlatformSetting
     data class AlternateIcon(val enabled: Boolean) : PlatformSetting
     data class ManagerUpdateCheck(val enabled: Boolean) : PlatformSetting
     data class BetaUpdateCheck(val enabled: Boolean) : PlatformSetting

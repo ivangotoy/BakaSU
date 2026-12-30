@@ -143,6 +143,7 @@ sealed interface SettingsUiAction {
     data class SetLanguage(val localeTag: String) : SettingsUiAction
     data object RestartActivity : SettingsUiAction
     data object ApplyDpi : SettingsUiAction
+    data object ResetDpi : SettingsUiAction
     data class SetTempDpi(val dpi: Int) : SettingsUiAction
     data class SetAlternateIcon(val enabled: Boolean) : SettingsUiAction
     data class SetManagerUpdateCheck(val enabled: Boolean) : SettingsUiAction
@@ -315,6 +316,19 @@ class SettingsViewModel(
                     applySnapshot(it, resetTempDpi = true)
                     mutableEvents.tryEmit(
                         SettingsUiEvent.Message(R.string.dpi_applied_success, current.tempDpi),
+                    )
+                }
+                .onFailure(::emitError)
+        }
+    }
+
+    fun handleDpiReset() {
+        viewModelScope.launch {
+            updatePlatform(PlatformSetting.Dpi(null))
+                .onSuccess {
+                    applySnapshot(it, resetTempDpi = true)
+                    mutableEvents.tryEmit(
+                        SettingsUiEvent.Message(R.string.dpi_applied_success, it.currentDpi),
                     )
                 }
                 .onFailure(::emitError)
@@ -544,6 +558,8 @@ class SettingsViewModel(
             SettingsUiAction.RestartActivity -> restartActivityForLanguage()
 
             SettingsUiAction.ApplyDpi -> handleDpiApply()
+
+            SettingsUiAction.ResetDpi -> handleDpiReset()
 
             is SettingsUiAction.SetTempDpi -> updateTempDpi(action.dpi)
 
