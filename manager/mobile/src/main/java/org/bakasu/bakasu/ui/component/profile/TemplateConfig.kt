@@ -103,6 +103,8 @@ fun TemplateConfig(
     ) { index ->
         if (index == 0) {
             template = ""
+            // the rights of the template stay as the app's own, as with the button Custom
+            if (profile.rootTemplate != null) onProfileChange(profile.copy(rootTemplate = null))
             return@SettingsChooseWidget
         }
 

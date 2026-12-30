@@ -386,7 +386,11 @@ private fun AppProfileInner(
                                                     profile = profile,
                                                     refusedSaves = refusedSaves,
                                                     onViewTemplate = onViewTemplate,
-                                                    onProfileChange = onProfileChange,
+                                                    onProfileChange = {
+                                                        // without a template the page shows the rights that are left
+                                                        if (it.rootTemplate == null) choosingTemplate = false
+                                                        onProfileChange(it)
+                                                    },
                                                 )
                                             }
 
