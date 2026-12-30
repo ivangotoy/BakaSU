@@ -39,8 +39,8 @@ class ModuleRepository(
     @Volatile
     private var uncheckedModules = emptySet<String>()
 
-    // which update check asked for a module last; changed under updateCheckMutex only
-    private val lastCheck = mutableMapOf<UpdateKey, Int>()
+    // which update check asked for a module last in vain; changed under updateCheckMutex only
+    private val lastFailedCheck = mutableMapOf<UpdateKey, Int>()
 
     @Volatile
     private var checksEnded = 0
@@ -96,7 +96,7 @@ class ModuleRepository(
             updateCheckMutex.withLock {
                 // an earlier check may have asked for a module while this one waited, also in vain
                 val dueChecks = pendingChecks.filter {
-                    manual || (it.dirId in uncheckedModules && (lastCheck[it.updateKey()] ?: 0) <= checksBefore)
+                    manual || (it.dirId in uncheckedModules && (lastFailedCheck[it.updateKey()] ?: 0) <= checksBefore)
                 }
                 if (dueChecks.isEmpty() || !networkStatusRepository.isAvailable()) return@mapCatching false
 
@@ -109,7 +109,10 @@ class ModuleRepository(
                     }.awaitAll()
                 }
                 checksEnded++
-                dueChecks.forEach { lastCheck[it.updateKey()] = checksEnded }
+                // after an answer a module is due only for a new reason, an uninstall undone for example: it is asked for again
+                dueChecks.zip(updateResults) { module, result ->
+                    if (result.isFailure) lastFailedCheck[module.updateKey()] = checksEnded
+                }
                 updateResults.any { it.exceptionOrNull() is LocalNetworkPermissionRequiredException }
             }
         }
