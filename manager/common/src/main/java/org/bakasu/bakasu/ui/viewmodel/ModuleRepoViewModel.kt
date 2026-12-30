@@ -39,6 +39,7 @@ enum class CatalogContent(@param:StringRes val resId: Int? = null) {
 
 data class ModuleRepoUiState(
     val modules: List<CatalogModule> = emptyList(),
+    val hasModules: Boolean = false,
     val sortStargazerCountFirst: Boolean = false,
     val isRefreshing: Boolean = false,
     val isPullRefreshing: Boolean = false,
@@ -50,6 +51,7 @@ data class ModuleRepoUiState(
     val content: CatalogContent get() = when {
         modules.isNotEmpty() -> CatalogContent.MODULES
         isRefreshing -> CatalogContent.LOADING
+        hasModules -> CatalogContent.SEARCH_EMPTY
         sources.any { it.url == repositoryUrl && it.url in failures } -> CatalogContent.FAILED
         search.isNotBlank() -> CatalogContent.SEARCH_EMPTY
         else -> CatalogContent.SOURCE_EMPTY
@@ -144,6 +146,7 @@ class ModuleRepoViewModel(
                         transliterateText(module.moduleName).contains(catalog.search, true)
                     )
         }.sortedByDescending { if (catalog.sortStargazerCountFirst) it.stargazerCount else 0 },
+        hasModules = catalog.modules.any { it.repositoryUrl == catalog.repositoryUrl },
         sources = sources,
     )
 
