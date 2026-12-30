@@ -56,7 +56,7 @@ class DynamicManagerRepository(
                 mutableState.value = DynamicManagerState(
                     config = ksuCliRepository.getDynamicManagerConfig()?.let {
                         DynamicManagerConfig(size = it.size, hash = it.hash)
-                    },
+                    } ?: DynamicManagerConfig(),
                     apps = apps,
                     isLoading = false,
                     isRefreshing = false,
@@ -89,7 +89,7 @@ class DynamicManagerRepository(
                     current.copy(
                         config = ksuCliRepository.getDynamicManagerConfig()?.let {
                             DynamicManagerConfig(size = it.size, hash = it.hash)
-                        },
+                        } ?: DynamicManagerConfig(),
                         apps = current.apps.map { app ->
                             val signatureIndex = signatureIndexes[app.uid % PER_USER_RANGE]
                             app.copy(
