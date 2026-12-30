@@ -10,4 +10,5 @@ data class UmountState(
     val paths: List<UmountPath> = emptyList(),
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
+    val loadFailed: Boolean = false,
 )

@@ -46,7 +46,7 @@ class UmountRepository(
                 mutableState.value = UmountState(paths = paths, isLoading = false)
             }.onFailure {
                 mutableState.update { current ->
-                    current.copy(isLoading = false, isRefreshing = false)
+                    current.copy(isLoading = false, isRefreshing = false, loadFailed = true)
                 }
             }
         }
@@ -55,10 +55,17 @@ class UmountRepository(
     suspend fun add(path: String, flags: Int): Result<Unit> = mutex.withLock {
         withContext(Dispatchers.IO) {
             runCatching {
-                check(
-                    ksuCliRepository.addUmountConfigUmountPath(path, flags) &&
-                        ksuCliRepository.addKernelUmountPath(path, flags),
-                )
+                val old = mutableState.value.paths.find { it.path == path }
+                // the kernel is asked first: a path it refuses must not come into use at the next start.
+                // It refuses a path it knows, so that one is removed before
+                check(ksuCliRepository.removeKernelUmountPath(path))
+                val added = ksuCliRepository.addKernelUmountPath(path, flags) &&
+                    ksuCliRepository.addUmountConfigUmountPath(path, flags)
+                if (!added) {
+                    ksuCliRepository.removeKernelUmountPath(path)
+                    old?.let { ksuCliRepository.addKernelUmountPath(path, it.flags) }
+                }
+                check(added)
                 mutableState.update { current ->
                     current.copy(
                         paths = current.paths.filterNot { it.path == path } +

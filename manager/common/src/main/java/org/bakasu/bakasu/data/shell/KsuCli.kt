@@ -681,11 +681,14 @@ class KsuCliRepository(context: Context) {
             .to(ArrayList(), null).exec().isSuccess
     }
 
-    fun runCmd(shell: Shell, cmd: String): String = shell.newJob()
-        .add(cmd)
-        .to(mutableListOf<String>(), null)
-        .exec().out
-        .joinToString("\n")
+    fun runCmd(shell: Shell, cmd: String): String {
+        val result = shell.newJob()
+            .add(cmd)
+            .to(mutableListOf<String>(), null)
+            .exec()
+        check(result.isSuccess) { "code: ${result.code}" }
+        return result.out.joinToString("\n")
+    }
 
     fun forceStopApp(packageName: String, userId: Int) {
         val shell = getRootShell()
@@ -783,7 +786,7 @@ class KsuCliRepository(context: Context) {
             runCmd(shell, cmd).trim()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to list umount paths", e)
-            ""
+            throw e
         }
     }
 
@@ -811,7 +814,7 @@ class KsuCliRepository(context: Context) {
             runCmd(shell, cmd).trim()
         } catch (e: Exception) {
             Log.e(TAG, "Failed to list umount paths", e)
-            ""
+            throw e
         }
     }
 }

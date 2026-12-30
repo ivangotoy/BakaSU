@@ -22,6 +22,7 @@ data class UmountManagerUiState(
     val umountPaths: List<UmountPath> = emptyList(),
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
+    val loadFailed: Boolean = false,
 )
 
 sealed interface UmountManagerUiAction {
@@ -31,7 +32,7 @@ sealed interface UmountManagerUiAction {
         companion object {
             fun fromInput(path: String, flags: String): Add? {
                 if (path.isBlank()) return null
-                return Add(path, flags.toIntOrNull() ?: 0)
+                return Add(path, flags.trim().toIntOrNull() ?: return null)
             }
         }
     }
@@ -58,6 +59,7 @@ class UmountManagerScreenViewModel(
                 umountPaths = source.paths,
                 isLoading = source.isLoading,
                 isRefreshing = source.isRefreshing,
+                loadFailed = source.loadFailed,
             )
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, UmountManagerUiState())
