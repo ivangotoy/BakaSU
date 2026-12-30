@@ -135,7 +135,8 @@ class ModuleDetailViewModel(
                         error = null,
                         repositoryFailure = observeSources.failures.value[repositoryUrl],
                         documents = if (it.module?.registryMetadata?.buildId == current.registryMetadata?.buildId) it.documents else emptyMap(),
-                        releaseDetails = emptyMap(),
+                        // the page asks again only for a module that changed
+                        releaseDetails = if (it.module == current) it.releaseDetails else emptyMap(),
                     )
                 }
 
@@ -149,6 +150,8 @@ class ModuleDetailViewModel(
                 }
             }
             if (mutableState.value.documents.isNotEmpty()) loadReadme(retry = true)
+            mutableState.value.releaseDetails.filterValues { it.details?.notes == null && it.details?.releaseUrl == null }
+                .keys.forEach { loadReleaseDetails(it, retry = true) }
         }
     }
 

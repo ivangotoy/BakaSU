@@ -89,6 +89,7 @@ sealed interface ModuleUiEvent {
 private data class ModuleControls(
     val search: String = "",
     val isNeedRefresh: Boolean = false,
+    val refreshMarks: Int = 0,
     val moduleSizes: Map<String, String> = emptyMap(),
     val pendingRemovals: Set<String> = emptySet(),
     val sortEnabledSnapshot: Map<String, Boolean> = emptyMap(),
@@ -197,7 +198,7 @@ class ModuleViewModel(
                 }
             }
 
-            ModuleUiAction.MarkNeedRefresh -> controls.update { it.copy(isNeedRefresh = true) }
+            ModuleUiAction.MarkNeedRefresh -> controls.update { it.copy(isNeedRefresh = true, refreshMarks = it.refreshMarks + 1) }
 
             is ModuleUiAction.UpdateCachedEnabled ->
                 updateCachedModuleEnabledUseCase(action.moduleId, action.enabled)
@@ -237,11 +238,13 @@ class ModuleViewModel(
     private fun isModuleUpdateCheckEnabled(): Boolean = getPreferences().let { it.checkModuleUpdate ?: it.checkManagerUpdate }
 
     private suspend fun refreshNow(manual: Boolean) {
+        // a mark set from here on may be newer than the list that is read
+        val marks = controls.value.refreshMarks
         refreshInstalledModules(manual, isModuleUpdateCheckEnabled())
             .onSuccess { needsLocalNetworkPermission ->
                 controls.update {
                     it.copy(
-                        isNeedRefresh = false,
+                        isNeedRefresh = it.refreshMarks != marks,
                         sortEnabledSnapshot = currentEnabledSnapshot(),
                     )
                 }
