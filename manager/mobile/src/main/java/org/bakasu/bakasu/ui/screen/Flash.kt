@@ -434,7 +434,8 @@ fun FlashScreen(request: FlashIt) {
 
         if (shouldWarningUserMetaModule) {
             // 如果当前不是多模块刷写或是最后一个需要自动刷写的模块，而且有模块需要挂载，警告用户
-            alertDialog.show()
+            // a later module of the batch may have been the missing metamodule
+            if (checkFlashModuleMount.metaModuleMissing()) alertDialog.show()
             shouldWarningUserMetaModule = false
         }
     }

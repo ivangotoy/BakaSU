@@ -9,6 +9,7 @@ class CheckFlashModuleMountUseCase(
     private val moduleRepository: ModuleRepository,
 ) {
     /** True when the module has files to mount and no active metamodule mounts them. */
-    suspend operator fun invoke(uri: String) = repository.moduleNeedsMount(uri) &&
-        moduleRepository.getMetaModuleStatus() != MetaModuleStatus.ACTIVE
+    suspend operator fun invoke(uri: String) = repository.moduleNeedsMount(uri) && metaModuleMissing()
+
+    suspend fun metaModuleMissing() = moduleRepository.getMetaModuleStatus() != MetaModuleStatus.ACTIVE
 }
