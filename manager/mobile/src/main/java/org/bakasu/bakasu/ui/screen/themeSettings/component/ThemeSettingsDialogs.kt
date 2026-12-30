@@ -80,7 +80,6 @@ fun LanguageSelectionDialog(
         koinInject<LaunchSystemLanguageSettingsUseCase>()
     val context = LocalContext.current
     val languageUseSystemDefault = stringResource(R.string.language_system_default)
-    val systemLanguage = stringResource(R.string.settings_language)
 
     if (isSystemLanguageSettingsUseCase()) {
         launchSystemLanguageSettingsUseCase(context)
@@ -89,6 +88,10 @@ fun LanguageSelectionDialog(
         val supportedLocales = remember {
             val locales = mutableListOf<java.util.Locale>()
             locales.add(java.util.Locale.ROOT)
+            // what a language without a translation shows
+            val defaultConfig = android.content.res.Configuration()
+            defaultConfig.setLocale(java.util.Locale.ENGLISH)
+            val defaultString = context.createConfigurationContext(defaultConfig).getString(R.string.settings_language)
 
             supportedAppLocales.forEach { locale ->
                 try {
@@ -97,7 +100,7 @@ fun LanguageSelectionDialog(
                     val localizedContext = context.createConfigurationContext(config)
                     val testString = localizedContext.getString(R.string.settings_language)
 
-                    if (testString != systemLanguage || locale.language == "en") {
+                    if (testString != defaultString || locale.language == "en") {
                         locales.add(locale)
                     }
                 } catch (_: Exception) {

@@ -108,7 +108,7 @@ fun SusMapTab(
         }
 
         susfsEntryList(
-            entries = entries.toList(),
+            entries = entries.sorted(),
             addEntryTitle = manualAddTitle,
             emptyTitle = noEntriesMsg,
             emptyDescription = noEntriesHint,
