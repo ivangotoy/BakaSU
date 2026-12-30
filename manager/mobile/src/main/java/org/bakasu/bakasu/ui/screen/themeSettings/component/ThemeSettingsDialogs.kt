@@ -80,35 +80,14 @@ fun LanguageSelectionDialog(
         koinInject<LaunchSystemLanguageSettingsUseCase>()
     val context = LocalContext.current
     val languageUseSystemDefault = stringResource(R.string.language_system_default)
-    val systemLanguage = stringResource(R.string.settings_language)
 
     if (isSystemLanguageSettingsUseCase()) {
         launchSystemLanguageSettingsUseCase(context)
         onDismiss()
     } else {
         val supportedLocales = remember {
-            val locales = mutableListOf<java.util.Locale>()
-            locales.add(java.util.Locale.ROOT)
-
-            supportedAppLocales.forEach { locale ->
-                try {
-                    val config = android.content.res.Configuration()
-                    config.setLocale(locale)
-                    val localizedContext = context.createConfigurationContext(config)
-                    val testString = localizedContext.getString(R.string.settings_language)
-
-                    if (testString != systemLanguage || locale.language == "en") {
-                        locales.add(locale)
-                    }
-                } catch (_: Exception) {
-                }
-            }
-
-            val sortedLocales = locales.drop(1).sortedBy { it.getDisplayName(it) }
-            mutableListOf<java.util.Locale>().apply {
-                add(locales.first())
-                addAll(sortedLocales)
-            }
+            // each has texts of its own, some only a part
+            listOf(java.util.Locale.ROOT) + supportedAppLocales.sortedBy { it.getDisplayName(it) }
         }
 
         val allOptions = supportedLocales.map { locale ->

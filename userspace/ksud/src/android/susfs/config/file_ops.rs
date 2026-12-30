@@ -125,4 +125,56 @@ mod tests {
             assert!(Config::read_from(&path).is_err(), "{damaged}");
         }
     }
+
+    // the order of the entries is free, but none may be taken for another one
+    #[test]
+    fn keeps_every_saved_entry_with_its_values() {
+        const LISTS: [&str; 6] = [
+            "sus_path",
+            "sus_kstat",
+            "open_redirect",
+            "sus_map",
+            "priority_uid_filter",
+            "sus_path_uid_filter",
+        ];
+        fn entries(config: &serde_json::Value, list: &str) -> Vec<String> {
+            let list = config[list].as_array().unwrap();
+            let mut entries: Vec<_> = list.iter().map(ToString::to_string).collect();
+            entries.sort();
+            entries
+        }
+
+        let mut saved: serde_json::Value = serde_json::from_str(SAVED).unwrap();
+        for list in LISTS {
+            saved[list] = ["/x/lib", "/x/Lib", "/x/lib.so", "/x/a b", "/x/\u{e4}", "x/lib"]
+                .map(|path| match list {
+                    "sus_path" => serde_json::json!({"path": path, "is_loop": path == "/x/Lib"}),
+                    "sus_kstat" => serde_json::json!({
+                        "path": path,
+                        "spoof_type": "Statically",
+                        "statically": {
+                            "ino": path.len(), "dev": null, "nlink": 0, "size": -1,
+                            "atime": i64::MAX, "atime_nsec": null, "mtime": i64::MIN, "mtime_nsec": null,
+                            "ctime": null, "ctime_nsec": null, "blocks": null, "blksize": 4096
+                        }
+                    }),
+                    "open_redirect" => serde_json::json!({
+                        "target_path": path, "redirected_path": "/x/lib", "uid_scheme": "NonSu"
+                    }),
+                    _ => path.into(),
+                })
+                .to_vec()
+                .into();
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("susfs.json");
+        fs::write(&path, saved.to_string()).unwrap();
+
+        let config = Config::read_from(&path).unwrap();
+        let written = serde_json::to_value(&config).unwrap();
+
+        for list in LISTS {
+            assert_eq!(entries(&written, list), entries(&saved, list), "{list}");
+        }
+    }
 }

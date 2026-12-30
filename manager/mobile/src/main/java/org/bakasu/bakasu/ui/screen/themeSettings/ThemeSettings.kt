@@ -57,6 +57,7 @@ import androidx.compose.material.icons.twotone.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -1016,6 +1017,15 @@ private fun DpiSliderControls(
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(stringResource(R.string.dpi_apply_settings))
+    }
+
+    // the system density can lie outside the slider or too close to a preset to be hit
+    OutlinedButton(
+        onClick = { viewModel.dispatch(SettingsUiAction.ResetDpi) },
+        modifier = Modifier.fillMaxWidth(),
+        enabled = state.dpi > 0 || state.tempDpi != state.systemDpi,
+    ) {
+        Text(stringResource(R.string.language_system_default))
     }
 }
 

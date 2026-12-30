@@ -68,7 +68,7 @@ class LinkRepository(private val application: Application, private val bridge: C
         val uri = url.toUri()
         if (!hasBrowser(uri)) throw LinkException(LinkFailure.BROWSER_FAILED)
         try {
-            application.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+            application.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (error: Exception) {
             throw LinkException(LinkFailure.BROWSER_FAILED, error)
         }
@@ -82,6 +82,7 @@ class LinkRepository(private val application: Application, private val bridge: C
         intent.component = null
         intent.selector = null
         intent.addCategory(Intent.CATEGORY_BROWSABLE)
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         application.startActivity(intent)
     }
 

@@ -160,7 +160,7 @@ fun SusKstatTab(
         }
 
         susfsEntryList(
-            entries = entries.toList(),
+            entries = entries.sortedBy { it.path },
             addEntryTitle = manualAddTitle,
             emptyTitle = noEntriesMsg,
             emptyDescription = noEntriesHint,

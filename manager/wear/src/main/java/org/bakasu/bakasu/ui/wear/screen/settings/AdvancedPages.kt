@@ -367,7 +367,9 @@ private fun UmountPage(state: UmountManagerUiState, onBack: () -> Unit, onOpenPa
             item { ActionButton(spec, Icons.Rounded.Search, query, onEditSearch, colors = ButtonDefaults.filledTonalButtonColors()) }
         }
         if (state.isLoading) return@ScreenList
-        if (paths.isEmpty()) {
+        if (state.loadFailed) {
+            item { LoadFailureContent(spec) }
+        } else if (paths.isEmpty()) {
             item { EmptyState(spec, Icons.Rounded.Folder, stringResource(if (state.umountPaths.isEmpty()) R.string.no_any_umount_path else R.string.search_no_any_match)) }
         }
         items(paths, key = { it.path }) { entry ->
