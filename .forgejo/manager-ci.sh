@@ -436,7 +436,10 @@ if [ "$MODE" = build ]; then
     rm -rf "$DDK_DIR"
     run_build_user build-user || die "build failed"
     # always through setpriv (never a bare kill): only the build uid's processes, empty environment
-    env -i PATH="$PATH" setpriv --reuid="$BUILD_UID" --regid="$BUILD_UID" --clear-groups kill -9 -1 2>/dev/null || true
+    # With the "--": the kill of procps-ng 4.0.4 (Ubuntu) refuses "-9 -1"
+    kill_rc=0
+    env -i PATH="$PATH" setpriv --reuid="$BUILD_UID" --regid="$BUILD_UID" --clear-groups kill -9 -- -1 || kill_rc=$?
+    [ "$kill_rc" = 0 ] || die "cannot end the processes of the build user (exit $kill_rc): the signing would run beside them"
     log "build done, signing as $(id -un)"
     # from here on nothing in $WORK is run: its unsigned APK is copied out as data and signed
     cd "$JOB"

@@ -168,5 +168,5 @@ docker run --rm --network none --user 1000:1000 -v "$PWD:/src:ro" -w /src -e TMP
 ```
 
 It stubs the commands that build mode runs as root (`setpriv`, `kill`, `chroot`) and turns
-off bash's builtin `kill` in the scripts it runs, but a test that reached a real `kill -9 -1`
+off bash's builtin `kill` in the scripts it runs, but a test that reached a real `kill -9 -- -1`
 would end every process of the user running it.

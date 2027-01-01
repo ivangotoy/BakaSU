@@ -60,7 +60,7 @@ sed -i '2a [ -z "${FAKE_GIT_FAIL:-}" ] || [[ "$*" != *"$FAKE_GIT_FAIL"* ]] || { 
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "curl $*" >> "%s/logs/argv"\nexec "%s" -I "%s/fake-curl.py" "$@"\n' \
     "$W" "$REAL_PY" "$HERE" > "$W/bin/curl"
 # root-only tools of build mode: chown is logged only; setpriv runs the command without
-# changing ids, except kill (the host uid may be the build uid: never kill -9 -1 here)
+# changing ids, except kill (the host uid may be the build uid: never kill -9 -- -1 here)
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "chown $*" >> "%s/logs/argv"\n' "$W" > "$W/bin/chown"
 cat > "$W/bin/setpriv" <<EOF
 #!/usr/bin/env bash
@@ -343,9 +343,9 @@ check "build: the kill of the build user's processes gets no signing secret" \
 check "build: non-identifier variable dropped" 'case "$names" in *odd-name*) false ;; esac'
 check "build: HOME is the workspace .ci-home" 'tr "\0" "\n" < "$W/logs/build-env" | grep -qx "HOME=$W/job/b1/.ci-home"'
 check "build: build-user runs as uid 1000, its processes are killed after" \
-    'grep -q -- "--reuid=1000 --regid=1000 --clear-groups bash" "$W/logs/argv" && grep -q -- "--reuid=1000 --regid=1000 --clear-groups kill -9 -1" "$W/logs/argv"'
+    'grep -q -- "--reuid=1000 --regid=1000 --clear-groups bash" "$W/logs/argv" && grep -q -- "--reuid=1000 --regid=1000 --clear-groups kill -9 -- -1" "$W/logs/argv"'
 check "build: the APK is signed after the build user's processes are killed" \
-    '[ "$(grep -n -e "clear-groups kill -9 -1" -e "^apksigner sign" "$W/logs/argv" | cut -d: -f2- | cut -c1-14 | tr "\n" "|")" = "setpriv --reui|apksigner sign|" ]'
+    '[ "$(grep -n -e "clear-groups kill -9 -- -1" -e "^apksigner sign" "$W/logs/argv" | cut -d: -f2- | cut -c1-14 | tr "\n" "|")" = "setpriv --reui|apksigner sign|" ]'
 check "build: signed APK outside the workdir, with the fork key, key file gone" \
     '[ -f "$W/job/signed/manager.apk" ] && [ ! -L "$W/job/signed" ] && [ "$(cat "$W/logs/ks-content")" = keystore ] \
      && [ ! -e "$(cat "$W/logs/ks-path")" ] && [ ! -e "$W/job/signed/unsigned.apk" ]'
